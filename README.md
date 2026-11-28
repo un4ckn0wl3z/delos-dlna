@@ -77,6 +77,13 @@ It puts everything in `~/delos-dlna` (the program, a static ffmpeg if there's no
 ~/delos-dlna/run.sh libadd Series ~/torrents/tv -type tv
 ```
 
+**Or with Docker** (amd64 / arm64, ffmpeg and rtorrent inside): copy [`docker-compose.yml`](docker-compose.yml), set the path to your media and run `docker compose up -d`. The admin password is in `docker compose logs delos-dlna`; `/media` becomes a library, and the built-in rtorrent is ready on the 🧲 Torrents tab (`RTORRENT=0` to leave it out, or `DELOS_RTORRENT=` to use yours). `PUID` / `PGID` decide who owns the downloaded files. Update with `docker compose pull && docker compose up -d` (the program doesn't update itself inside Docker).
+
+```sh
+docker run -d --name delos-dlna -p 8220:8220 -p 50000:50000 -p 6881:6881/udp \
+  -e PUID=$(id -u) -e PGID=$(id -g) -v ./data:/data -v /path/to/media:/media ghcr.io/un4ckn0wl3z/delos-dlna
+```
+
 **Or by hand**: download the file for your system from [Releases](https://github.com/un4ckn0wl3z/delos-dlna/releases/latest) and start it:
 
 ```sh
@@ -110,6 +117,8 @@ On a Linux box at home with no screen (a NAS, a Raspberry Pi), the same installe
 ```sh
 curl -fsSL https://raw.githubusercontent.com/un4ckn0wl3z/delos-dlna/main/deploy/install.sh | ROLE=client bash
 ```
+
+The client also runs in Docker on Linux (`command: client`, `network_mode: host` so TVs find it) — see the commented part of [`docker-compose.yml`](docker-compose.yml).
 
 ## On the TV
 

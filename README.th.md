@@ -82,6 +82,24 @@ curl -fsSL https://raw.githubusercontent.com/un4ckn0wl3z/delos-dlna/main/deploy/
 ~/delos-dlna/run.sh libadd Series ~/torrents/tv -type tv
 ```
 
+**หรือใช้ Docker** (amd64 / arm64 มี ffmpeg และ rtorrent ในตัว):
+
+1. ก๊อป [`docker-compose.yml`](docker-compose.yml) มา แล้วแก้ path ให้ชี้ไปที่โฟลเดอร์หนัง
+2. รัน `docker compose up -d`
+3. ดูรหัสผ่าน admin ได้จาก `docker compose logs delos-dlna`
+
+สิ่งที่ได้หลังเปิดครั้งแรก:
+- `/media` จะกลายเป็น library ให้เอง
+- rtorrent ในตัวพร้อมใช้ที่แท็บ 🧲 Torrents (ใส่ `RTORRENT=0` ถ้าไม่เอา หรือ `DELOS_RTORRENT=` ถ้าจะใช้ rtorrent ที่มีอยู่แล้ว)
+- `PUID` / `PGID` ใช้กำหนดว่าไฟล์ที่โหลดมาเป็นของ user ไหน
+
+อัปเดตด้วย `docker compose pull && docker compose up -d` (ใน Docker โปรแกรมจะไม่อัปเดตตัวเอง)
+
+```sh
+docker run -d --name delos-dlna -p 8220:8220 -p 50000:50000 -p 6881:6881/udp \
+  -e PUID=$(id -u) -e PGID=$(id -g) -v ./data:/data -v /path/to/media:/media ghcr.io/un4ckn0wl3z/delos-dlna
+```
+
 **หรือลงเอง** ดาวน์โหลดไฟล์ที่ตรงกับเครื่องจากหน้า [Releases](https://github.com/un4ckn0wl3z/delos-dlna/releases/latest) แล้วรัน:
 
 ```sh
@@ -115,6 +133,8 @@ server ต้องมี **ffmpeg** เพื่ออ่านข้อมู�
 ```sh
 curl -fsSL https://raw.githubusercontent.com/un4ckn0wl3z/delos-dlna/main/deploy/install.sh | ROLE=client bash
 ```
+
+client รันใน Docker บน Linux ได้ด้วย (`command: client` และ `network_mode: host` เพื่อให้ทีวีหาเจอ) ดูส่วนที่ comment ไว้ใน [`docker-compose.yml`](docker-compose.yml)
 
 ## บนทีวีจะเห็นอะไร
 

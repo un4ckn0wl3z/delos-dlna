@@ -1,0 +1,64 @@
+# Builds the image and smoke-tests it. On a release (VERSION changed on main) it also publishes
+# linux/amd64 + linux/arm64 images to ghcr.io/<owner>/delos-dlna.
+name: docker
+on:
+  push:
+    branches: [main]
+    paths: ['Dockerfile', '.dockerignore', 'deploy/docker/**', 'tools/docker-smoke.sh', '.github/workflows/docker.yml', 'VERSION', 'internal/**', 'main.go']
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Version
+        id: v
+        run: |
+          V=$(tr -d ' \n' < VERSION)
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          # publish only when this commit is a release (the tag's VERSION changed in it)
+          if git diff --name-only HEAD~1 HEAD 2>/dev/null | grep -qx VERSION || [ "${{ github.event_name }}" = workflow_dispatch ]; then echo "publish=1" >> "$GITHUB_OUTPUT"; fi
+      - name: Build (amd64, for the test)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: delos-dlna:test
+          build-args: VERSION=v${{ steps.v.outputs.version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke test
+        run: bash tools/docker-smoke.sh delos-dlna:test
+      - name: Log in to GHCR
+        if: steps.v.outputs.publish == '1'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Image name
+        id: n
+        run: echo "image=ghcr.io/$(echo '${{ github.repository_owner }}' | tr 'A-Z' 'a-z')/delos-dlna" >> "$GITHUB_OUTPUT"
+      - name: Publish (amd64 + arm64)
+        if: steps.v.outputs.publish == '1'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=v${{ steps.v.outputs.version }}
+          tags: |
+            ${{ steps.n.outputs.image }}:${{ steps.v.outputs.version }}
+            ${{ steps.n.outputs.image }}:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.v.outputs.version }}
+            org.opencontainers.image.title=delos-dlna
+          cache-from: type=gha

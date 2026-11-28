@@ -1,0 +1,42 @@
+# delos-dlna with Docker
+#   1. Set the media path below (the folder with your films / series / music).
+#   2. docker compose up -d
+#   3. Open http://<host>:8220 — the admin password is in `docker compose logs delos-dlna`
+#      (or set DD_USER / DD_PASS below before the first start).
+# Update: docker compose pull && docker compose up -d
+services:
+  delos-dlna:
+    image: ghcr.io/un4ckn0wl3z/delos-dlna:latest
+    container_name: delos-dlna
+    restart: unless-stopped
+    ports:
+      - "8220:8220"          # web page + API (the clients sign in here)
+      - "50000:50000"        # built-in rtorrent: incoming peers
+      - "6881:6881/udp"      # built-in rtorrent: DHT
+    environment:
+      PUID: "1000"           # files in /media are written as this user/group (see `id` on the host)
+      PGID: "1000"
+      TZ: Asia/Bangkok
+      # DD_USER: admin
+      # DD_PASS: change-me
+      # RTORRENT: "0"                           # don't run the built-in rtorrent
+      # DELOS_RTORRENT: scgi://rtorrent:5000    # …or use another rtorrent (socket / host:port / http(s)://…/RPC2)
+      # MEDIA_LIBRARY: "0"                      # don't add /media as a library on the first start
+    volumes:
+      - ./data:/data                 # users, settings, index, posters, rtorrent session
+      - /path/to/media:/media        # your files; torrents download into the library you pick
+
+  # The client — the DLNA server your TVs see — on a Linux machine at home (NAS, mini PC).
+  # TVs find it with multicast, so it needs the host's network.
+  # delos-dlna-client:
+  #   image: ghcr.io/un4ckn0wl3z/delos-dlna:latest
+  #   command: client
+  #   container_name: delos-dlna-client
+  #   restart: unless-stopped
+  #   network_mode: host       # settings page on :8210 (password in the logs), DLNA on :58200
+  #   environment:
+  #     PUID: "1000"
+  #     PGID: "1000"
+  #     TZ: Asia/Bangkok
+  #   volumes:
+  #     - ./client:/data         # settings, offline downloads, TV copies

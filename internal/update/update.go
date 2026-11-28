@@ -144,6 +144,9 @@ func (u *Updater) supported() (bool, string) {
 	if u.Version == "" || u.Version == "dev" {
 		return false, "a development build doesn't update itself"
 	}
+	if os.Getenv("DELOS_DOCKER") != "" {
+		return false, "in Docker, update the image: docker compose pull && docker compose up -d"
+	}
 	exe, err := u.exe()
 	if err != nil {
 		return false, err.Error()
