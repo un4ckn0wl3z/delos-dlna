@@ -1,0 +1,17 @@
+# systemd unit for the delos-dlna client (a Linux box / Raspberry Pi next to the TV).
+#   sudo cp delos-dlna /usr/local/bin/ && sudo cp delos-dlna-client.service /etc/systemd/system/
+#   edit User= below, then: sudo systemctl enable --now delos-dlna-client
+#   settings page from another device: set DELOS_UI_PASSWORD and -ui 0.0.0.0:8210 (see README)
+[Unit]
+Description=delos-dlna client (DLNA server for the TVs)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=YOUR_USER
+ExecStart=/usr/local/bin/delos-dlna client -ui 127.0.0.1:8210
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

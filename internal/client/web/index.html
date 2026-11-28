@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="icon.png">
+<title>delos-dlna</title>
+<style>
+  :root{--bg:#0d0f13;--card:#151920;--line:#252b36;--text:#e6e9ef;--dim:#8b95a5;--accent:#4f8cff;--ok:#3ecf8e;--warn:#ffb547;--bad:#ff6b6b}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  a{color:var(--accent)}
+  header{display:flex;align-items:center;gap:12px;padding:12px 22px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:3}
+  header img{width:28px;height:28px}header h1{font-size:17px;margin:0}
+  .sp{flex:1}
+  .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:3px 10px;border-radius:20px;background:#1d2430;color:#c8d0dc}
+  .pill i{width:8px;height:8px;border-radius:50%;background:var(--dim)}.pill.on i{background:var(--ok)}.pill.warn i{background:var(--warn)}
+  main{max-width:1040px;margin:0 auto;padding:16px 22px 60px}
+  .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:18px;overflow-x:auto}
+  .tabs button{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--dim);padding:10px 14px;font-size:14px;white-space:nowrap}
+  .tabs button.on{color:#fff;border-bottom-color:var(--accent)}
+  section{background:var(--card);border:1px solid var(--line);border-radius:12px;margin-bottom:16px;overflow:hidden}
+  section h2{font-size:15px;margin:0;padding:13px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .pad{padding:14px 16px}
+  table{width:100%;border-collapse:collapse}
+  th,td{text-align:left;padding:9px 16px;border-top:1px solid var(--line);vertical-align:middle}
+  th{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:600;border-top:0}
+  button{background:#222936;border:1px solid #2f3746;color:var(--text);border-radius:8px;padding:7px 12px;font:inherit;cursor:pointer}
+  button:hover{background:#2a3242}button:disabled{opacity:.5;cursor:default}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  button.danger{color:var(--bad)}button.small{padding:4px 9px;font-size:12.5px}
+  input,select{background:#0f1217;border:1px solid #2f3746;color:var(--text);border-radius:8px;padding:8px 10px;font:inherit}
+  input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent);vertical-align:-3px}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .dim{color:var(--dim)}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+  .badge{display:inline-block;font-size:11px;padding:2px 7px;border-radius:10px;background:#252c38;color:#c8d0dc}
+  .badge.conv{background:#3b2a12;color:#ffc163}
+  .empty{padding:16px;color:var(--dim)}
+  .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin-bottom:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+  .card .l{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}.card .v{font-size:20px;margin-top:4px}.card .s{color:var(--dim);font-size:12px}
+  .steps li{margin:6px 0}.steps .done{color:var(--dim);text-decoration:line-through}
+  .bar{height:6px;background:#252c38;border-radius:4px;overflow:hidden;min-width:80px}.bar i{display:block;height:100%;background:var(--accent)}
+  .picker{border:1px solid var(--line);border-radius:10px;max-height:240px;overflow:auto;margin-top:10px}
+  .picker div{padding:7px 12px;cursor:pointer;border-top:1px solid var(--line)}.picker div:first-child{border-top:0}.picker div:hover{background:#1c222c}
+  .chips{display:flex;gap:6px;flex-wrap:wrap}.chips button{border-radius:20px;padding:4px 12px;font-size:12.5px}.chips button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .thumb{width:34px;height:51px;object-fit:cover;border-radius:4px;background:#0b0d11;display:block}
+  .logs{font:12px/1.6 ui-monospace,Menlo,Consolas,monospace;color:var(--dim);white-space:pre-wrap;max-height:240px;overflow:auto}
+  #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%) translateY(90px);background:#222936;border:1px solid #2f3746;padding:10px 16px;border-radius:10px;transition:transform .2s;z-index:9;max-width:90vw}
+  #toast.show{transform:translateX(-50%)}
+  label.t{display:flex;gap:10px;align-items:flex-start;padding:6px 0;cursor:pointer}label.t small{display:block;color:var(--dim)}
+  @media(max-width:640px){th.m,td.m{display:none}main{padding:12px}}
+</style>
+</head>
+<body>
+<header><img src="icon.png" alt=""><h1>delos-dlna</h1><span class="pill" id="pill"><i></i><span>…</span></span><span class="sp"></span><span class="dim" id="ver"></span></header>
+<main>
+  <nav class="tabs" id="tabs">
+    <button data-t="tv">📺 TV</button><button data-t="server">☁ Server</button><button data-t="folders">📁 This computer</button>
+    <button data-t="offline">⬇ Offline</button><button data-t="copies">🔊 TV copies</button><button data-t="settings">⚙ Settings</button>
+  </nav>
+  <div id="body"></div>
+</main>
+<div id="toast"></div>
+<script>
+(() => {
+  const $ = (s, el = document) => el.querySelector(s);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  let toastT;
+  const toast = (m) => { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 3000); };
+  async function api(path, opts = {}) {
+    const r = await fetch('api/' + path, { method: opts.method || 'GET', headers: { 'X-Delos': '1', ...(opts.body ? { 'Content-Type': 'application/json' } : {}) },
+      body: opts.body ? JSON.stringify(opts.body) : undefined });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || r.statusText);
+    return j;
+  }
+  const post = (p, b) => api(p, { method: 'POST', body: b || {} });
+  const size = (n) => !n ? '' : n > 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n > 1e6 ? Math.round(n / 1e6) + ' MB' : Math.round(n / 1e3) + ' KB';
+  const ago = (t) => { if (!t) return 'never'; const s = Date.now() / 1000 - t; return s < 90 ? 'just now' : s < 3600 ? Math.round(s / 60) + ' min ago' : s < 86400 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' days ago'; };
+  const body = () => $('#body');
+  let S = null, tab = location.hash.slice(1) || 'tv', timer = 0;
+
+  async function status() {
+    S = await api('status');
+    $('#ver').textContent = 'v' + S.version;
+    const p = $('#pill');
+    p.className = 'pill ' + (S.dlna.running ? (S.dlna.watching ? 'on' : 'on') : 'warn');
+    $('span', p).textContent = S.dlna.running ? (S.dlna.watching ? 'A TV is playing' : 'TVs can see "' + S.name + '"') : 'Off';
+    return S;
+  }
+  function go(t) {
+    tab = t; history.replaceState(null, '', '#' + t);
+    document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === t));
+    clearInterval(timer);
+    const f = { tv, server, folders, offline, copies, settings }[t] || tv;
+    f(); if (t === 'tv' || t === 'offline' || t === 'copies') timer = setInterval(() => f(true), 3000);
+  }
+  document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => go(b.dataset.t));
+  window.addEventListener('hashchange', () => { const t = location.hash.slice(1); if (t && t !== tab) go(t); });
+
+  // ---------------------------------------------------------- TV
+  async function tv() {
+    await status();
+    const d = S.dlna, srv = S.server;
+    const steps = [
+      [srv.connected, 'Sign in to your delos-dlna server', 'server'],
+      [S.ffmpeg.path, 'Get ffmpeg (converts DTS / TrueHD audio for the TV)', 'settings'],
+      [S.local.folders.length || S.offline.done, 'Optional: add folders from this computer, or download films for offline use', 'folders'],
+    ];
+    body().innerHTML = `<div class="cards">
+        <div class="card"><div class="l">DLNA server</div><div class="v">${d.running ? '<span class="ok">● On</span>' : '<span class="warn">● Off</span>'}</div><div class="s">${d.running ? esc(S.name) : 'TVs can\'t see it'}</div></div>
+        <div class="card"><div class="l">Online</div><div class="v">${(srv.libraries || []).filter((l) => l.shown).reduce((a, l) => a + l.items, 0)}</div><div class="s">${srv.connected ? esc(srv.url.replace(/^https?:\/\//, '')) : 'not connected'}</div></div>
+        <div class="card"><div class="l">This computer</div><div class="v">${S.local.items + S.offline.done}</div><div class="s">${S.local.items} in folders · ${S.offline.done} offline</div></div>
+        <div class="card"><div class="l">Now</div><div class="v" style="font-size:16px;margin-top:8px">${d.watching ? '▶ playing' : 'idle'}</div><div class="s">${d.converting || 0} converting · ${S.convert} files need AC3</div></div>
+      </div>
+      ${steps.some((s) => !s[0]) ? `<section><h2>Getting started</h2><div class="pad"><ol class="steps">${steps.map((s) => `<li class="${s[0] ? 'done' : ''}">${esc(s[1])} ${s[0] ? '' : `<a href="#${s[2]}" data-go="${s[2]}">→</a>`}</li>`).join('')}</ol></div></section>` : ''}
+      <section><h2>On the TV <span class="sp"></span><label class="row" style="font-size:13px;font-weight:400"><input type="checkbox" id="on"${S.settings.on ? ' checked' : ''}> DLNA server on</label></h2>
+        <div class="pad">${d.running ? `Open your TV's <b>media / DLNA / Media Server</b> app and pick <b>${esc(S.name)}</b>. It lists <b>Online</b> (the server's libraries), plus Movies, TV shows and Music from this computer.
+          <div class="dim" style="margin-top:6px">This computer: ${(d.addresses || []).map((a) => `<code>${esc(a)}:${d.port}</code>`).join(' ') || '—'}</div>` : 'The DLNA server is off.'}</div>
+        ${d.running ? `<table><tr><th>TVs and players seen</th><th>Last</th></tr>${(d.tvs || []).length ? d.tvs.map((t) => `<tr><td>${esc(t.ip)}</td><td class="dim">${ago(t.seen)}</td></tr>`).join('') : '<tr><td colspan="2" class="dim">None yet — if your TV doesn\'t list this computer, check that both are on the same network and that the firewall lets delos-dlna through.</td></tr>'}</table>` : ''}
+      </section>
+      ${(S.logs || []).length ? `<section><h2>Log</h2><div class="pad logs">${esc(S.logs.slice(-12).join('\n'))}</div></section>` : ''}`;
+    body().querySelectorAll('[data-go]').forEach((a) => a.onclick = (e) => { e.preventDefault(); go(a.dataset.go); });
+    $('#on').onchange = async (e) => { try { await post('settings', { on: e.target.checked }); tv(); } catch (x) { toast(x.message); } };
+  }
+
+  // ---------------------------------------------------------- server
+  async function server() {
+    await status();
+    const s = S.server;
+    if (!s.connected) {
+      body().innerHTML = `<section><h2>Sign in to your delos-dlna server</h2><div class="pad"><form id="f">
+          <div class="row"><input name="server" placeholder="Server address, e.g. https://seedbox.example.com:8220" value="${esc(s.url || '')}" style="flex:1;min-width:280px" required></div>
+          <div class="row" style="margin-top:10px"><input name="name" placeholder="Name" required autocomplete="username"><input name="password" type="password" placeholder="Password" required autocomplete="current-password">
+          <button class="primary">Sign in</button></div></form>
+          <div class="dim" style="margin-top:10px">Run <code>delos-dlna server</code> on the seedbox or NAS first. This computer then passes its files to your TVs.</div></div></section>`;
+      $('#f').onsubmit = async (e) => { e.preventDefault(); const f = e.target;
+        try { await post('login', { server: f.server.value, name: f.name.value, password: f.password.value }); toast('Signed in'); setTimeout(server, 800); } catch (x) { toast(x.message); } };
+      return;
+    }
+    body().innerHTML = `<section><h2>☁ ${esc(s.url)} <span class="sp"></span><button id="re">Refresh</button><button id="out" class="danger">Sign out</button></h2>
+        <div class="pad">Signed in as <b>${esc(s.user)}</b> · library read ${ago(s.at)}${s.error ? ` · <span class="bad">${esc(s.error)}</span>` : ''}
+        <label class="t" style="margin-top:8px"><input type="checkbox" id="online"${S.settings.online ? ' checked' : ''}><span>Show the server's libraries on the TV (under <b>Online</b>)<small>The TV plays them through this computer; nothing is stored here.</small></span></label></div>
+        <table><tr><th>Library</th><th>Files</th><th>On the TV</th></tr>${(s.libraries || []).map((l) => `<tr><td>${esc(l.name)} <span class="dim">${esc(l.type)}</span></td><td>${l.items}</td><td><input type="checkbox" data-lib="${esc(l.id)}"${l.shown ? ' checked' : ''}></td></tr>`).join('') || '<tr><td colspan="3" class="dim">The server has no libraries yet.</td></tr>'}</table></section>
+      <section><h2>DTS / TrueHD audio</h2><div class="pad">
+        <label class="t"><input type="radio" name="at" value="server"${S.settings.convertAt === 'server' ? ' checked' : ''}><span>Convert on the server<small>Saves this computer's CPU. Needs ffmpeg on the server.</small></span></label>
+        <label class="t"><input type="radio" name="at" value="here"${S.settings.convertAt === 'here' ? ' checked' : ''}><span>Convert on this computer<small>Saves the seedbox's CPU. Needs ffmpeg here ${S.ffmpeg.path ? '<span class="ok">(ready)</span>' : '<span class="warn">(missing — get it in Settings)</span>'}.</small></span></label>
+        <div class="dim">Or make <a href="#copies" data-go="copies">TV copies</a> ahead of time: converted once, then they play like any file.</div></div></section>`;
+    $('#re').onclick = async () => { try { await post('rescan'); toast('Library read again'); server(); } catch (x) { toast(x.message); } };
+    $('#out').onclick = async () => { if (!confirm('Sign this computer out of the server?')) return; await post('logout'); server(); };
+    $('#online').onchange = async (e) => { await post('settings', { online: e.target.checked }); toast('Saved'); };
+    body().querySelectorAll('[data-lib]').forEach((c) => c.onchange = async () => {
+      const hidden = [...body().querySelectorAll('[data-lib]')].filter((x) => !x.checked).map((x) => x.dataset.lib);
+      await post('settings', { hidden }); toast('Saved');
+    });
+    body().querySelectorAll('input[name=at]').forEach((r) => r.onchange = async () => { await post('settings', { convertAt: r.value }); toast('Saved'); });
+    body().querySelectorAll('[data-go]').forEach((a) => a.onclick = (e) => { e.preventDefault(); go(a.dataset.go); });
+  }
+
+  // ---------------------------------------------------------- folders
+  async function folders() {
+    await status();
+    const types = { auto: 'Films & series (auto)', movies: 'Films', tv: 'Series', music: 'Music' };
+    body().innerHTML = `<section><h2>Folders on this computer <span class="sp"></span>${S.local.scanning ? `<span class="dim">⟳ ${esc(S.local.progress || 'scanning')}</span>` : `<button id="scan">Scan again</button>`}</h2>
+        ${S.local.folders.length ? `<table><tr><th>Folder</th><th>Type</th><th>Files</th><th></th></tr>${S.local.folders.map((f) => `<tr><td>${esc(f.path)}</td><td>${esc(types[f.type] || f.type)}</td><td>${f.items}</td><td style="text-align:right"><button class="small danger" data-del="${esc(f.path)}">Remove</button></td></tr>`).join('')}</table>` : '<div class="empty">No folders yet. Files downloaded for offline use show up by themselves.</div>'}</section>
+      <section><h2>Add a folder</h2><div class="pad"><form id="f" class="row"><input name="path" placeholder="Folder" style="flex:1;min-width:260px" required>
+        <select name="type">${Object.entries(types).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select><button class="primary">Add</button></form>
+        <div class="row" id="drives" style="margin-top:8px"></div><div class="picker" id="pick"></div></div></section>`;
+    const sc = $('#scan'); if (sc) sc.onclick = async () => { await post('rescan').catch(() => {}); toast('Scanning'); setTimeout(folders, 600); };
+    body().querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => { await api('folders?path=' + encodeURIComponent(b.dataset.del), { method: 'DELETE' }); folders(); });
+    const f = $('#f');
+    f.onsubmit = async (e) => { e.preventDefault(); try { await post('folders', { path: f.path.value, type: f.type.value }); toast('Added — scanning'); folders(); } catch (x) { toast(x.message); } };
+    const pick = async (p) => {
+      let d; try { d = await api('browse?path=' + encodeURIComponent(p || '')); } catch (x) { toast(x.message); return; }
+      f.path.value = d.path;
+      $('#drives').innerHTML = (d.drives || []).map((x) => `<button type="button" class="small" data-p="${esc(x)}">${esc(x)}</button>`).join('');
+      $('#pick').innerHTML = `<div data-p="${esc(d.parent)}">⬆ ..</div>` + d.dirs.map((n) => `<div data-p="${esc(d.path + (d.path.endsWith(d.sep) ? '' : d.sep) + n)}">📁 ${esc(n)}</div>`).join('');
+      document.querySelectorAll('#pick [data-p], #drives [data-p]').forEach((x) => x.onclick = () => pick(x.dataset.p));
+    };
+    pick('');
+  }
+
+  // ---------------------------------------------------------- offline
+  let OF = { q: '', lib: '', sel: new Set(), data: null };
+  async function offline(refresh) {
+    const [st, list] = await Promise.all([status(), api('offline')]);
+    if (!refresh || !OF.data) OF.data = await api('online?q=' + encodeURIComponent(OF.q) + '&lib=' + encodeURIComponent(OF.lib)).catch(() => ({ items: [], libraries: [] }));
+    const active = list.items.filter((x) => !x.done);
+    const done = list.items.filter((x) => x.done);
+    const dl = (x) => x.item.size ? Math.min(100, Math.round(x.got / x.item.size * 100)) : 0;
+    const label = (it) => it.kind === 'episode' ? `${esc(it.show)} · S${String(it.season).padStart(2, '0')}E${String(it.episode).padStart(2, '0')}${it.episodeTitle ? ' · ' + esc(it.episodeTitle) : ''}`
+      : it.kind === 'music' ? `${esc(it.artist ? it.artist + ' — ' : '')}${esc(it.title)}` : `${esc(it.title)}${it.year ? ` <span class="dim">(${it.year})</span>` : ''}`;
+    const html = `
+      ${active.length ? `<section><h2>Downloading <span class="badge">${active.length}</span></h2><table>${active.map((x) => `<tr><td>${label(x.item)}<div class="dim">${esc(x.libName)}</div></td>
+        <td style="width:30%">${x.error ? `<span class="bad">${esc(x.error)}</span>` : `<div class="bar"><i style="width:${dl(x)}%"></i></div><div class="dim" style="font-size:12px">${dl(x)}% of ${size(x.item.size)}${x.active && x.speed ? ' · ' + size(x.speed) + '/s' : x.queued ? ' · waiting' : ''}</div>`}</td>
+        <td style="text-align:right;white-space:nowrap">${x.error ? `<button class="small" data-retry="${esc(x.item.id)}">Retry</button> ` : ''}<button class="small danger" data-rm="${esc(x.item.id)}">✕</button></td></tr>`).join('')}</table></section>` : ''}
+      <section><h2>On the server <span class="sp"></span><input id="q" placeholder="Search" value="${esc(OF.q)}" style="width:200px"><button class="primary" id="get" disabled>⬇ Download</button></h2>
+        <div class="pad chips" id="libs">${!st.server.connected ? '<span class="dim">Sign in to a server first (☁ Server).</span>' : ['', ...OF.data.libraries.map((l) => l.id)].map((id) => `<button data-lib="${esc(id)}" class="${OF.lib === id ? 'on' : ''}">${id ? esc(OF.data.libraries.find((l) => l.id === id).name) : 'All'}</button>`).join('')}</div>
+        <table id="list">${OF.data.items.map((it) => `<tr><td style="width:30px">${it.State === 'done' ? '✓' : it.State === 'queued' ? '⟳' : `<input type="checkbox" data-id="${esc(it.ID)}"${OF.sel.has(it.ID) ? ' checked' : ''}>`}</td>
+          <td style="width:46px">${it.Art ? `<img class="thumb" loading="lazy" src="api/art/${esc(it.ID)}" alt="">` : ''}</td>
+          <td>${label({ kind: it.Kind, show: it.Show, season: it.Season, episode: it.Episode, episodeTitle: it.EpisodeTitle, artist: it.Artist, title: it.Title, year: it.Year })} ${it.Convert ? '<span class="badge conv" title="The TV gets this one converted to AC3">DTS/TrueHD</span>' : ''}</td>
+          <td class="m dim">${size(it.Size)}</td></tr>`).join('') || '<tr><td class="dim">Nothing here.</td></tr>'}</table>
+        ${OF.data.more ? '<div class="empty">Showing the first 400 — search to narrow it down.</div>' : ''}</section>
+      <section><h2>Downloaded <span class="badge">${done.length}</span><span class="sp"></span><span class="dim" style="font-weight:400;font-size:12px">${esc(list.dir)}</span></h2>
+        ${done.length ? `<table>${done.map((x) => `<tr><td>${label(x.item)}<div class="dim">${esc(x.libName)}</div></td><td class="m dim">${size(x.item.size)}</td><td style="text-align:right"><button class="small danger" data-rm="${esc(x.item.id)}">Delete</button></td></tr>`).join('')}</table>` : '<div class="empty">Nothing yet. Tick films or episodes above and press Download: they then play on the TV even when the server is away.</div>'}</section>`;
+    const keepFocus = document.activeElement && document.activeElement.id === 'q';
+    const pos = keepFocus ? document.activeElement.selectionStart : 0;
+    body().innerHTML = html;
+    if (keepFocus) { const q = $('#q'); q.focus(); q.setSelectionRange(pos, pos); }
+    const upd = () => { $('#get').disabled = !OF.sel.size; $('#get').textContent = OF.sel.size ? `⬇ Download ${OF.sel.size}` : '⬇ Download'; };
+    upd();
+    body().querySelectorAll('[data-id]').forEach((c) => c.onchange = () => { c.checked ? OF.sel.add(c.dataset.id) : OF.sel.delete(c.dataset.id); upd(); });
+    body().querySelectorAll('[data-lib]').forEach((b) => b.onclick = () => { OF.lib = b.dataset.lib; OF.data = null; offline(); });
+    let t; $('#q').oninput = (e) => { clearTimeout(t); t = setTimeout(() => { OF.q = e.target.value; OF.data = null; offline(); }, 300); };
+    $('#get').onclick = async () => { try { await post('offline', { ids: [...OF.sel] }); toast(`Downloading ${OF.sel.size}`); OF.sel.clear(); OF.data = null; offline(); } catch (x) { toast(x.message); } };
+    body().querySelectorAll('[data-rm]').forEach((b) => b.onclick = async () => { if (!confirm('Delete this download from this computer?')) return; await api('offline/' + b.dataset.rm, { method: 'DELETE' }); OF.data = null; offline(); });
+    body().querySelectorAll('[data-retry]').forEach((b) => b.onclick = async () => { await post('offline/' + b.dataset.retry + '/retry'); offline(); });
+  }
+
+  // ---------------------------------------------------------- copies
+  async function copies() {
+    await status();
+    const d = await api('copies');
+    const st = d.state, missing = d.rows.filter((r) => !r.hasCopy && !r.queued && !r.active);
+    body().innerHTML = `<section><h2>TV copies <span class="sp"></span>${missing.length ? `<button class="primary" id="all">Make all (${missing.length})</button>` : ''}${st.active || st.queue ? '<button id="stop">Stop</button>' : ''}</h2>
+        <div class="pad">These files have audio most TVs can't play (DTS, TrueHD). They're converted while you watch — or convert them once here, ahead of time: the copy keeps the video as it is,
+          turns the audio into AC3 and then plays like any file, with instant seeking. ${S.ffmpeg.path ? '' : '<span class="warn">Needs ffmpeg on this computer (Settings).</span>'}
+          ${st.active ? `<div style="margin-top:10px">Making <b>${esc(st.title)}</b><div class="bar" style="margin-top:6px"><i style="width:${Math.round(st.progress * 100)}%"></i></div></div>` : ''}
+          ${st.error ? `<div class="bad" style="margin-top:8px">${esc(st.error)}</div>` : ''}
+          <div class="dim" style="margin-top:8px">Copies use ${size(st.total) || '0 MB'}.</div></div>
+        ${d.rows.length ? `<table><tr><th>File</th><th class="m">From</th><th>Copy</th><th></th></tr>${d.rows.map((r) => `<tr><td>${esc(r.title)}</td><td class="m dim">${esc(r.where)}</td>
+          <td>${r.hasCopy ? `<span class="ok">✓</span> <span class="dim">${size(r.size)}</span>` : r.active ? '⟳ making' : r.queued ? 'waiting' : '<span class="dim">—</span>'}</td>
+          <td style="text-align:right">${r.hasCopy ? `<button class="small danger" data-del="${esc(r.key)}">Delete</button>` : r.active || r.queued ? '' : `<button class="small" data-make="${esc(r.key)}">Make</button>`}</td></tr>`).join('')}</table>` : '<div class="empty">No file needs converting.</div>'}</section>`;
+    const a = $('#all'); if (a) a.onclick = async () => { try { await post('copies', { keys: missing.map((r) => r.key) }); copies(); } catch (x) { toast(x.message); } };
+    const s = $('#stop'); if (s) s.onclick = async () => { await post('copies/cancel'); copies(); };
+    body().querySelectorAll('[data-make]').forEach((b) => b.onclick = async () => { try { await post('copies', { keys: [b.dataset.make] }); copies(); } catch (x) { toast(x.message); } });
+    body().querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => { await api('copies?key=' + encodeURIComponent(b.dataset.del), { method: 'DELETE' }); copies(); });
+  }
+
+  // ---------------------------------------------------------- settings
+  async function settings() {
+    await status();
+    const st = S.settings, ff = S.ffmpeg;
+    const codecs = [['dts', 'DTS'], ['truehd', 'Dolby TrueHD'], ['eac3', 'Dolby Digital Plus (E-AC3)'], ['flac', 'FLAC'], ['opus', 'Opus']];
+    body().innerHTML = `<section><h2>Name on the TV</h2><div class="pad"><form id="n" class="row"><input name="name" placeholder="${esc(S.name)}" value="${esc(st.name)}" style="flex:1;min-width:220px"><button class="primary">Save</button></form></div></section>
+      <section><h2>Audio the TV can't play</h2><div class="pad">
+        <label class="t"><input type="checkbox" id="fix"${st.fix ? ' checked' : ''}><span>Convert it to AC3 (video stays as it is)<small>Without this, such files play without sound on most TVs.</small></span></label>
+        <div class="row" style="margin:6px 0 0 26px">${codecs.map(([k, v]) => `<label><input type="checkbox" data-codec="${k}"${st.badAudio.includes(k) ? ' checked' : ''}> ${v}</label>`).join('')}</div>
+        <label class="t" style="margin-top:8px"><input type="checkbox" id="auto"${st.autoCopy ? ' checked' : ''}><span>Make TV copies of new files on this computer by themselves<small>Folders and offline downloads — so they play with instant seeking.</small></span></label></div></section>
+      <section><h2>Power</h2><div class="pad"><label class="t"><input type="checkbox" id="awake"${st.awake ? ' checked' : ''}><span>Keep this computer awake while a TV watches, a download runs or a TV copy is made
+        <small>Sleep would cut the film off. On handhelds and laptops that sleep with the screen off (Modern Standby), the screen stays on too.</small></span></label></div></section>
+      <section><h2>Downloads folder</h2><div class="pad"><form id="d" class="row"><input name="dir" placeholder="${esc(S.offline.dir)}" value="${esc(st.downloadDir)}" style="flex:1;min-width:260px"><button class="primary">Save</button></form>
+        <div class="dim" style="margin-top:6px">Files downloaded for offline use go here. Ones already downloaded stay where they are.</div></div></section>
+      <section><h2>ffmpeg</h2><div class="pad">${ff.path ? `<span class="ok">✓ ready</span> <span class="dim">${esc(ff.version)}<br>${esc(ff.path)}</span>` :
+        ff.downloading >= 0 ? `Downloading… <div class="bar" style="margin-top:6px;max-width:320px"><i style="width:${Math.round(ff.downloading * 100)}%"></i></div>` :
+        `Needed to convert audio here, to read local files and to make TV copies. ${ff.canDownload ? '<button class="primary" id="ffdl">Download ffmpeg (≈ 100 MB)</button>' : 'Install it and put it on PATH.'}`}
+        ${ff.error ? `<div class="bad">${esc(ff.error)}</div>` : ''}</div></section>`;
+    $('#n').onsubmit = async (e) => { e.preventDefault(); await post('settings', { name: e.target.name.value }); toast('Saved — TVs see the new name in a minute'); settings(); };
+    $('#fix').onchange = (e) => post('settings', { fix: e.target.checked }).then(() => toast('Saved'));
+    body().querySelectorAll('[data-codec]').forEach((c) => c.onchange = () => post('settings', { badAudio: [...body().querySelectorAll('[data-codec]')].filter((x) => x.checked).map((x) => x.dataset.codec) }).then(() => toast('Saved')));
+    $('#auto').onchange = (e) => post('settings', { autoCopy: e.target.checked }).then(() => toast('Saved'));
+    $('#awake').onchange = (e) => post('settings', { awake: e.target.checked }).then(() => toast('Saved'));
+    $('#d').onsubmit = async (e) => { e.preventDefault(); try { await post('settings', { downloadDir: e.target.dir.value }); toast('Saved'); } catch (x) { toast(x.message); } };
+    const dl = $('#ffdl'); if (dl) dl.onclick = async () => { await post('ffmpeg'); toast('Downloading ffmpeg…'); const t = setInterval(async () => { await settings(); if (S.ffmpeg.downloading < 0) clearInterval(t); }, 1500); };
+  }
+
+  go(tab);
+})();
+</script>
+</body>
+</html>

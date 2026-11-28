@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>delos-dlna server</title>
+<style>
+  :root{--bg:#0d0f13;--card:#151920;--line:#252b36;--text:#e6e9ef;--dim:#8b95a5;--accent:#4f8cff;--ok:#3ecf8e;--warn:#ffb547;--bad:#ff6b6b}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  a{color:var(--accent)}
+  header{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:3}
+  header h1{font-size:17px;margin:0}header h1 span{color:var(--dim);font-weight:400}
+  .sp{flex:1}
+  main{max-width:1040px;margin:0 auto;padding:18px 22px 60px}
+  .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:18px;overflow-x:auto}
+  .tabs button{background:none;border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--dim);padding:10px 14px;font-size:14px}
+  .tabs button.on{color:#fff;border-bottom-color:var(--accent)}
+  section{background:var(--card);border:1px solid var(--line);border-radius:12px;margin-bottom:16px;overflow:hidden}
+  section h2{font-size:15px;margin:0;padding:14px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
+  .pad{padding:14px 16px}
+  .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px;margin-bottom:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+  .card .l{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}.card .v{font-size:22px;margin-top:4px}.card .s{color:var(--dim);font-size:12px}
+  table{width:100%;border-collapse:collapse}
+  th,td{text-align:left;padding:10px 16px;border-top:1px solid var(--line);vertical-align:middle}
+  th{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:600;border-top:0}
+  button,.btn{background:#222936;border:1px solid #2f3746;color:var(--text);border-radius:8px;padding:7px 12px;font:inherit;cursor:pointer}
+  button:hover{background:#2a3242}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  button.danger{color:var(--bad)}
+  input,select{background:#0f1217;border:1px solid #2f3746;color:var(--text);border-radius:8px;padding:8px 10px;font:inherit}
+  input:focus,select:focus{outline:2px solid var(--accent);outline-offset:-1px}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .dim{color:var(--dim)}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+  .badge{display:inline-block;font-size:11px;padding:2px 7px;border-radius:10px;background:#252c38;color:#c8d0dc}
+  .empty{padding:16px;color:var(--dim)}
+  .center{max-width:380px;margin:12vh auto;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:26px}
+  .center h1{margin:0 0 6px;font-size:22px}.center p{color:var(--dim);margin:0 0 18px}
+  .center input{width:100%;margin-bottom:10px}.center button{width:100%}
+  .err{color:var(--bad);min-height:20px;margin-top:6px}
+  code{background:#0f1217;border:1px solid var(--line);border-radius:6px;padding:2px 6px}
+  #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%) translateY(80px);background:#222936;border:1px solid #2f3746;padding:10px 16px;border-radius:10px;transition:transform .2s;z-index:9}
+  #toast.show{transform:translateX(-50%)}
+  .picker{border:1px solid var(--line);border-radius:10px;max-height:260px;overflow:auto;margin-top:10px}
+  .picker div{padding:7px 12px;cursor:pointer;border-top:1px solid var(--line)}.picker div:hover{background:#1c222c}
+  .bar{height:6px;background:#252c38;border-radius:4px;overflow:hidden}.bar i{display:block;height:100%;background:var(--accent)}
+  @media(max-width:640px){th.m,td.m{display:none}}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<div id="toast"></div>
+<script>
+(() => {
+  const $ = (s, el = document) => el.querySelector(s);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  let toastT;
+  const toast = (m) => { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600); };
+  async function api(path, opts = {}) {
+    const r = await fetch('api/' + path, { method: opts.method || 'GET', credentials: 'same-origin',
+      headers: opts.body ? { 'Content-Type': 'application/json' } : {}, body: opts.body ? JSON.stringify(opts.body) : undefined });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 401 && !opts.quiet) { showLogin(); throw new Error('sign in first'); }
+    if (!r.ok) throw new Error(j.error || r.statusText);
+    return j;
+  }
+  const ago = (t) => { if (!t) return 'never'; const s = Date.now() / 1000 - t; return s < 90 ? 'just now' : s < 3600 ? Math.round(s / 60) + ' min ago' : s < 86400 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' days ago'; };
+  const root = $('#root');
+  let me = null, tab = location.hash.slice(1) || 'overview', timer = 0;
+
+  function center(html, bind) { clearInterval(timer); root.innerHTML = `<div class="center">${html}</div>`; bind && bind(root); }
+
+  function showSetup() {
+    center(`<h1>Welcome to delos-dlna</h1><p>Create the admin account. The setup code is printed in the server's log (the window or <code>journalctl</code>).</p>
+      <form id="f"><input name="code" placeholder="Setup code" autocomplete="off" required><input name="name" placeholder="Admin name" required autocomplete="username">
+      <input name="password" type="password" placeholder="Password (6+ characters)" required autocomplete="new-password"><button class="primary">Create admin</button><div class="err" id="e"></div></form>`, (el) => {
+      $('#f', el).onsubmit = async (e) => { e.preventDefault(); const f = e.target;
+        try { await api('setup', { method: 'POST', body: { code: f.code.value, name: f.name.value, password: f.password.value } }); boot(); } catch (x) { $('#e').textContent = x.message; } };
+    });
+  }
+  function showLogin() {
+    center(`<h1>delos-dlna</h1><p>Sign in to manage this server.</p>
+      <form id="f"><input name="name" placeholder="Name" required autocomplete="username"><input name="password" type="password" placeholder="Password" required autocomplete="current-password">
+      <button class="primary">Sign in</button><div class="err" id="e"></div></form>`, (el) => {
+      $('#f', el).onsubmit = async (e) => { e.preventDefault(); const f = e.target;
+        try { await api('login', { method: 'POST', body: { name: f.name.value, password: f.password.value, device: 'browser', web: true }, quiet: true }); boot(); } catch (x) { $('#e').textContent = x.message; } };
+    });
+  }
+
+  function shell() {
+    root.innerHTML = `<header><h1>delos-dlna <span>server</span></h1><span class="dim" id="ver"></span><span class="sp"></span>
+        <span class="dim">${esc(me.name)}</span><button id="out">Sign out</button></header>
+      <main><nav class="tabs" id="tabs">${me.admin ? ['overview:📊 Overview', 'libraries:📚 Libraries', 'users:👥 Users & devices', 'settings:⚙ Settings'].map((t) => { const [k, l] = t.split(':'); return `<button data-t="${k}">${l}</button>`; }).join('') : ''}</nav><div id="body"></div></main>`;
+    $('#out').onclick = async () => { await api('logout', { method: 'POST' }).catch(() => {}); showLogin(); };
+    root.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => go(b.dataset.t));
+    go(me.admin ? tab : 'me');
+  }
+  function go(t) {
+    tab = t; history.replaceState(null, '', '#' + t);
+    root.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === t));
+    clearInterval(timer);
+    ({ overview, libraries, users, settings, me: mine })[t]?.();
+  }
+  const body = () => $('#body');
+
+  // ---------------------------------------------------------- overview
+  async function overview() {
+    const draw = async () => {
+      let s; try { s = await api('admin/status'); } catch { return; }
+      $('#ver').textContent = 'v' + s.version;
+      const items = s.libraries ? s.libraries.reduce((a, l) => a + l.items, 0) : 0;
+      body().innerHTML = `<div class="cards">
+          <div class="card"><div class="l">Libraries</div><div class="v">${(s.libraries || []).length}</div><div class="s">${items} files</div></div>
+          <div class="card"><div class="l">Scan</div><div class="v" style="font-size:16px">${s.scanning ? '⟳ Scanning' : 'Idle'}</div><div class="s">${esc(s.progress || 'last ' + ago(s.lastScan))}</div></div>
+          <div class="card"><div class="l">Playing now</div><div class="v">${s.streams.length}</div><div class="s">${s.streams.filter((x) => x.convert).length} converting · max ${s.maxConversions}</div></div>
+          <div class="card"><div class="l">ffmpeg</div><div class="v" style="font-size:14px;margin-top:8px">${s.ffmpeg.path ? '<span class="ok">✓ ' + esc((s.ffmpeg.version || '').split(' ')[0]) + '</span>' : '<span class="bad">missing</span>'}</div><div class="s">${s.tmdbKey ? 'TMDB on' : 'no TMDB key'}</div></div>
+        </div>
+        ${s.scanError ? `<section><div class="pad warn">⚠ ${esc(s.scanError)}</div></section>` : ''}
+        ${!s.ffmpeg.path ? `<section><h2>ffmpeg is missing</h2><div class="pad">It reads what's in the files (audio tracks, length) and converts DTS / TrueHD to AC3 for TVs.
+          ${s.ffmpeg.downloading >= 0 ? `<div class="bar" style="margin-top:10px"><i style="width:${Math.round(s.ffmpeg.downloading * 100)}%"></i></div>` : s.ffmpeg.canDownload ? '<div style="margin-top:10px"><button class="primary" id="dl">Download ffmpeg</button> <span class="dim">or install it with your package manager</span></div>' : '<div class="dim">Install it with your package manager.</div>'}
+          ${s.ffmpeg.error ? `<div class="bad">${esc(s.ffmpeg.error)}</div>` : ''}</div></section>` : ''}
+        ${!(s.libraries || []).length ? `<section><h2>Start here</h2><div class="pad">Add a library: a folder with films, series or music. <button class="primary" id="addlib">Add a library</button></div></section>` : ''}
+        <section><h2>Playing now <span class="badge">${s.streams.length}</span></h2>${s.streams.length ? `<table><tr><th>Who</th><th>What</th><th class="m">How</th><th class="m">Since</th></tr>${s.streams.map((x) => `<tr><td>${esc(x.user)}<div class="dim">${esc(x.ip)}</div></td><td>${esc(x.title)}</td><td class="m">${x.convert ? '<span class="badge">AC3 conversion</span>' : 'direct'}</td><td class="m dim">${ago(x.started)}</td></tr>`).join('')}</table>` : '<div class="empty">Nothing is playing.</div>'}</section>
+        <section><h2>Connect a client</h2><div class="pad">On the computer next to the TV, run <code>delos-dlna client</code>, open <code>http://localhost:8210</code> and sign in with this server's address:
+          <div style="margin-top:8px"><code>${esc(location.origin + location.pathname.replace(/\/$/, ''))}</code></div></div></section>`;
+      const dl = $('#dl'); if (dl) dl.onclick = async () => { await api('admin/ffmpeg', { method: 'POST' }); toast('Downloading ffmpeg…'); draw(); };
+      const al = $('#addlib'); if (al) al.onclick = () => go('libraries');
+    };
+    await draw(); timer = setInterval(draw, 3000);
+  }
+
+  // ---------------------------------------------------------- libraries
+  async function libraries() {
+    const s = await api('admin/status');
+    const types = { auto: 'Films & series (auto)', movies: 'Films', tv: 'Series', music: 'Music' };
+    body().innerHTML = `<section><h2>Libraries <span class="sp"></span><button id="scan">${s.scanning ? '⟳ Scanning…' : 'Scan now'}</button></h2>
+      ${(s.libraries || []).length ? `<table><tr><th>Name</th><th class="m">Folder</th><th>Type</th><th>Files</th><th></th></tr>${s.libraries.map((l) => `<tr data-id="${esc(l.id)}"><td><b>${esc(l.name)}</b></td><td class="m dim">${esc(l.path)}</td>
+        <td><select data-a="type">${Object.entries(types).map(([k, v]) => `<option value="${k}"${k === l.type ? ' selected' : ''}>${v}</option>`).join('')}</select></td><td>${l.items}</td>
+        <td style="text-align:right"><button class="danger" data-a="del">Remove</button></td></tr>`).join('')}</table>` : '<div class="empty">No libraries yet.</div>'}</section>
+      <section><h2>Add a library</h2><div class="pad"><form id="f" class="row"><input name="name" placeholder="Name, e.g. Films" required style="width:160px">
+        <input name="path" placeholder="Folder on the server" required style="flex:1;min-width:220px"><select name="type">${Object.entries(types).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
+        <button class="primary">Add</button></form><div class="picker" id="pick"></div></div></section>`;
+    $('#scan').onclick = async () => { await api('admin/scan', { method: 'POST' }); toast('Scanning…'); };
+    body().querySelectorAll('tr[data-id]').forEach((tr) => {
+      tr.querySelector('[data-a=del]').onclick = async () => { if (!confirm('Remove this library? Its files stay on disk.')) return; await api('admin/libraries/' + tr.dataset.id, { method: 'DELETE' }); libraries(); };
+      tr.querySelector('[data-a=type]').onchange = async (e) => { await api('admin/libraries/' + tr.dataset.id, { method: 'POST', body: { type: e.target.value } }); toast('Saved — scanning again'); };
+    });
+    const f = $('#f');
+    f.onsubmit = async (e) => { e.preventDefault();
+      try { await api('admin/libraries', { method: 'POST', body: { name: f.name.value, path: f.path.value, type: f.type.value } }); toast('Added — scanning'); libraries(); } catch (x) { toast(x.message); } };
+    const pick = async (p) => {
+      let d; try { d = await api('admin/browse?path=' + encodeURIComponent(p || '')); } catch (x) { toast(x.message); return; }
+      f.path.value = d.path;
+      $('#pick').innerHTML = `<div data-p="${esc(d.parent)}">⬆ ..</div>` + d.dirs.map((n) => `<div data-p="${esc(d.path + (d.path.endsWith(d.sep) ? '' : d.sep) + n)}">📁 ${esc(n)}</div>`).join('');
+      $('#pick').querySelectorAll('div').forEach((x) => x.onclick = () => pick(x.dataset.p));
+    };
+    pick('');
+  }
+
+  // ---------------------------------------------------------- users
+  async function users() {
+    const [d, s] = await Promise.all([api('admin/users'), api('admin/status')]);
+    const libs = s.libraries || [];
+    body().innerHTML = `<section><h2>Users</h2><table><tr><th>Name</th><th>Role</th><th class="m">Libraries</th><th></th></tr>
+      ${d.users.map((u) => `<tr data-u="${esc(u.name)}"><td><b>${esc(u.name)}</b><div class="dim">since ${new Date(u.created * 1000).toLocaleDateString()}</div></td>
+        <td><label><input type="checkbox" data-a="admin"${u.admin ? ' checked' : ''}${u.name === me.name ? ' disabled' : ''}> admin</label></td>
+        <td class="m">${u.admin ? '<span class="dim">all</span>' : libs.map((l) => `<label style="margin-right:10px"><input type="checkbox" data-lib="${esc(l.id)}"${!(u.libraries || []).length || u.libraries.includes(l.id) ? ' checked' : ''}> ${esc(l.name)}</label>`).join('')}</td>
+        <td style="text-align:right;white-space:nowrap"><button data-a="pw">Password</button> ${u.name === me.name ? '' : '<button class="danger" data-a="del">Delete</button>'}</td></tr>`).join('')}</table>
+      <div class="pad"><form id="f" class="row"><input name="name" placeholder="Name" required><input name="password" type="password" placeholder="Password" required autocomplete="new-password">
+        <label><input type="checkbox" name="admin"> admin</label><button class="primary">Add user</button></form></div></section>
+      <section><h2>Signed-in devices <span class="badge">${d.tokens.length}</span></h2>${d.tokens.length ? `<table><tr><th>Who</th><th>Device</th><th class="m">Last seen</th><th></th></tr>${d.tokens.map((t) => `<tr><td>${esc(t.user)}</td><td>${esc(t.device)}<div class="dim">${esc(t.ip || '')}</div></td><td class="m dim">${ago(t.used)}</td><td style="text-align:right"><button class="danger" data-t="${esc(t.hash)}">Sign out</button></td></tr>`).join('')}</table>` : '<div class="empty">None.</div>'}</section>`;
+    $('#f').onsubmit = async (e) => { e.preventDefault(); const f = e.target;
+      try { await api('admin/users', { method: 'POST', body: { name: f.name.value, password: f.password.value, admin: f.admin.checked } }); toast('Added'); users(); } catch (x) { toast(x.message); } };
+    body().querySelectorAll('tr[data-u]').forEach((tr) => {
+      const u = tr.dataset.u;
+      const set = async (b) => { try { await api('admin/users/' + encodeURIComponent(u), { method: 'POST', body: b }); toast('Saved'); } catch (x) { toast(x.message); users(); } };
+      tr.querySelector('[data-a=admin]').onchange = (e) => set({ admin: e.target.checked }).then(users);
+      tr.querySelectorAll('[data-lib]').forEach((c) => c.onchange = () => {
+        const on = [...tr.querySelectorAll('[data-lib]')].filter((x) => x.checked).map((x) => x.dataset.lib);
+        set({ libraries: on.length === libs.length ? [] : on.length ? on : ['-none-'] });
+      });
+      tr.querySelector('[data-a=pw]').onclick = () => { const p = prompt(`New password for ${u}`); if (p) set({ password: p }); };
+      const del = tr.querySelector('[data-a=del]'); if (del) del.onclick = async () => { if (!confirm(`Delete ${u}?`)) return; try { await api('admin/users/' + encodeURIComponent(u), { method: 'DELETE' }); users(); } catch (x) { toast(x.message); } };
+    });
+    body().querySelectorAll('[data-t]').forEach((b) => b.onclick = async () => { await api('admin/tokens/' + b.dataset.t, { method: 'DELETE' }); users(); });
+  }
+
+  // ---------------------------------------------------------- settings
+  async function settings() {
+    const s = await api('admin/status');
+    body().innerHTML = `<section><h2>Posters and titles (TMDB)</h2><div class="pad"><form id="t" class="row">
+        <input name="key" type="password" placeholder="${s.tmdbKey ? 'saved — type to replace' : 'TMDB API key or read token'}" style="flex:1;min-width:240px" autocomplete="off">
+        <input name="lang" placeholder="en-US" value="${esc(s.tmdbLang || '')}" style="width:100px"><button class="primary">Save</button></form>
+        <div class="dim" style="margin-top:8px">A free key from <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">themoviedb.org</a>. Without one, titles come from the file names and posters from poster.jpg / folder.jpg next to the files.</div></div></section>
+      <section><h2>Conversions</h2><div class="pad"><form id="c" class="row">Live AC3 conversions at once <input name="max" type="number" min="1" max="20" value="${s.maxConversions}" style="width:80px"><button class="primary">Save</button></form>
+        <div class="dim" style="margin-top:8px">Used by clients set to "convert on the server". Each one copies the video and only re-encodes the audio, so it's light — but the disk is read once per stream.</div></div></section>
+      ${mineHTML()}`;
+    $('#t').onsubmit = async (e) => { e.preventDefault(); const f = e.target; const b = { tmdbLang: f.lang.value }; if (f.key.value) b.tmdbKey = f.key.value;
+      try { await api('admin/settings', { method: 'POST', body: b }); toast('Saved — fetching titles again'); settings(); } catch (x) { toast(x.message); } };
+    $('#c').onsubmit = async (e) => { e.preventDefault(); try { await api('admin/settings', { method: 'POST', body: { maxConversions: +e.target.max.value } }); toast('Saved (applies after a restart)'); } catch (x) { toast(x.message); } };
+    bindMine();
+  }
+  const mineHTML = () => `<section><h2>My password</h2><div class="pad"><form id="pw" class="row"><input name="old" type="password" placeholder="Current password" autocomplete="current-password">
+      <input name="new" type="password" placeholder="New password" autocomplete="new-password"><button class="primary">Change</button></form></div></section>`;
+  const bindMine = () => { $('#pw').onsubmit = async (e) => { e.preventDefault(); const f = e.target;
+    try { await api('password', { method: 'POST', body: { old: f.old.value, new: f.new.value } }); toast('Password changed'); f.reset(); } catch (x) { toast(x.message); } }; };
+  function mine() {
+    body().innerHTML = `<section><h2>Hello ${esc(me.name)}</h2><div class="pad">Use this server from <b>delos-dlna client</b> on the computer next to your TV: sign in there with this address
+      <code>${esc(location.origin + location.pathname.replace(/\/$/, ''))}</code>.</div></section>${mineHTML()}`;
+    bindMine();
+  }
+
+  async function boot() {
+    let info = {};
+    try { info = await (await fetch('api/info')).json(); } catch {}
+    if (info.setup) return showSetup();
+    try { me = await api('me', { quiet: true }); } catch { return showLogin(); }
+    shell();
+  }
+  window.addEventListener('hashchange', () => { const t = location.hash.slice(1); if (me && me.admin && t && t !== tab) go(t); });
+  boot();
+})();
+</script>
+</body>
+</html>
