@@ -49,6 +49,11 @@
   #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%) translateY(90px);background:#222936;border:1px solid #2f3746;padding:10px 16px;border-radius:10px;transition:transform .2s;z-index:9;max-width:90vw}
   #toast.show{transform:translateX(-50%)}
   label.t{display:flex;gap:10px;align-items:flex-start;padding:6px 0;cursor:pointer}label.t small{display:block;color:var(--dim)}
+  .tvs{display:flex;gap:8px;flex-wrap:wrap}.tvs button{border-radius:10px;padding:8px 14px;text-align:left}.tvs button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .tvs button small{display:block;opacity:.7;font-size:11.5px}
+  .np{display:grid;gap:10px}.np .t{font-size:17px}.np .ctl{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .np input[type=range]{flex:1;min-width:160px;accent-color:var(--accent)}.np .ctl button{min-width:48px;font-size:17px;line-height:1.1}
+  .play{white-space:nowrap}
   @media(max-width:640px){th.m,td.m{display:none}main{padding:12px}}
 </style>
 </head>
@@ -56,7 +61,7 @@
 <header><img src="icon.png" alt=""><h1>delos-dlna</h1><span class="pill" id="pill"><i></i><span>…</span></span><span class="sp"></span><span class="dim" id="ver"></span></header>
 <main>
   <nav class="tabs" id="tabs">
-    <button data-t="tv">📺 TV</button><button data-t="server">☁ Server</button><button data-t="folders">📁 This computer</button>
+    <button data-t="tv">📺 TV</button><button data-t="play">▶ Play on TV</button><button data-t="server">☁ Server</button><button data-t="folders">📁 This computer</button>
     <button data-t="offline">⬇ Offline</button><button data-t="copies">🔊 TV copies</button><button data-t="settings">⚙ Settings</button>
   </nav>
   <div id="body"></div>
@@ -83,7 +88,7 @@
 
   async function status() {
     S = await api('status');
-    $('#ver').textContent = 'v' + S.version;
+    $('#ver').textContent = 'v' + String(S.version).replace(/^v/, '');
     const p = $('#pill');
     p.className = 'pill ' + (S.dlna.running ? (S.dlna.watching ? 'on' : 'on') : 'warn');
     $('span', p).textContent = S.dlna.running ? (S.dlna.watching ? 'A TV is playing' : 'TVs can see "' + S.name + '"') : 'Off';
@@ -93,8 +98,8 @@
     tab = t; history.replaceState(null, '', '#' + t);
     document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === t));
     clearInterval(timer);
-    const f = { tv, server, folders, offline, copies, settings }[t] || tv;
-    f(); if (t === 'tv' || t === 'offline' || t === 'copies') timer = setInterval(() => f(true), 3000);
+    const f = { tv, play, server, folders, offline, copies, settings }[t] || tv;
+    f(); if (t === 'tv' || t === 'offline' || t === 'copies' || t === 'play') timer = setInterval(() => f(true), t === 'play' ? 2000 : 3000);
   }
   document.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => go(b.dataset.t));
   window.addEventListener('hashchange', () => { const t = location.hash.slice(1); if (t && t !== tab) go(t); });
@@ -104,7 +109,7 @@
     await status();
     const d = S.dlna, srv = S.server;
     const steps = [
-      [srv.connected, 'Sign in to your delos-dlna server', 'server'],
+      [srv.connected, 'Sign in to your server (delos-dlna server or Delos)', 'server'],
       [S.ffmpeg.path, 'Get ffmpeg (converts DTS / TrueHD audio for the TV)', 'settings'],
       [S.local.folders.length || S.offline.done, 'Optional: add folders from this computer, or download films for offline use', 'folders'],
     ];
@@ -125,26 +130,95 @@
     $('#on').onchange = async (e) => { try { await post('settings', { on: e.target.checked }); tv(); } catch (x) { toast(x.message); } };
   }
 
+  // ---------------------------------------------------------- play on TV
+  const PL = { tv: (() => { try { return localStorage.getItem('dd-tv') || ''; } catch { return ''; } })(), q: '', items: null, tvs: [] };
+  const hms = (t) => { t = Math.max(0, Math.round(t || 0)); const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = t % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0'); };
+  async function play(refresh, search) {
+    status().catch(() => {});
+    if (!refresh) {
+      body().innerHTML = `<section><h2>TVs on the network <span class="sp"></span><button id="find">⟳ Search again</button></h2><div class="pad"><div class="tvs" id="tvs"><span class="dim">Looking for TVs…</span></div></div></section>
+        <section id="np" hidden><h2 id="npname">Now playing</h2><div class="pad np" id="npbody"></div></section>
+        <section><h2>Pick something <span class="sp"></span><input id="q" placeholder="Search" value="${esc(PL.q)}" style="width:220px"></h2><table id="list"><tr><td class="dim">…</td></tr></table></section>`;
+      $('#find').onclick = () => tvList(true);
+      let t; $('#q').oninput = (e) => { clearTimeout(t); t = setTimeout(() => { PL.q = e.target.value; items(); }, 250); };
+      tvList(search);
+      items();
+      return;
+    }
+    nowPlaying();
+  }
+  async function tvList(search) {
+    const b = $('#find'); if (b) b.disabled = true;
+    try { const d = await api('tvs' + (search ? '?search=1' : '')); PL.tvs = d.tvs; } catch (x) { toast(x.message); }
+    if (b) b.disabled = false;
+    const el = $('#tvs'); if (!el) return;
+    if (!PL.tvs.some((x) => x.id === PL.tv)) PL.tv = PL.tvs[0]?.id || '';
+    el.innerHTML = PL.tvs.length ? PL.tvs.map((x) => `<button data-tv="${esc(x.id)}" class="${x.id === PL.tv ? 'on' : ''}">📺 ${esc(x.name)}<small>${esc([x.maker, x.model].filter(Boolean).join(' ') || x.ip)}</small></button>`).join('')
+      : '<span class="dim">No TV found. Turn the TV on (some only answer while their screen is on), check it\'s on the same network, then search again.</span>';
+    el.querySelectorAll('[data-tv]').forEach((x) => x.onclick = () => { PL.tv = x.dataset.tv; try { localStorage.setItem('dd-tv', PL.tv); } catch {} tvList(); nowPlaying(); });
+    nowPlaying();
+  }
+  async function items() {
+    let d; try { d = await api('playable?q=' + encodeURIComponent(PL.q)); } catch (x) { toast(x.message); return; }
+    const el = $('#list'); if (!el) return;
+    el.innerHTML = d.items.length ? d.items.map((it) => `<tr><td>${it.Kind === 'music' ? '🎵' : it.Kind === 'episode' ? '📺' : '🎬'} ${esc(it.Title)} ${it.Convert ? '<span class="badge conv" title="Audio converted to AC3 on the way">AC3</span>' : ''}</td>
+        <td class="m dim">${esc(it.Where || '')}</td><td style="text-align:right"><button class="small primary play" data-key="${esc(it.Key)}">▶ Play on TV</button></td></tr>`).join('')
+      + (d.more ? '<tr><td colspan="3" class="dim">Showing the first 300 — search to narrow it down.</td></tr>' : '')
+      : '<tr><td class="dim">Nothing to play yet — sign in to a server, add folders or download something.</td></tr>';
+    el.querySelectorAll('[data-key]').forEach((b) => b.onclick = async () => {
+      if (!PL.tv) { toast('Pick a TV first'); return; }
+      b.disabled = true; b.textContent = '…';
+      try { await post('play', { tv: PL.tv, key: b.dataset.key }); toast('Playing on the TV'); setTimeout(nowPlaying, 1500); } catch (x) { toast(x.message); }
+      b.disabled = false; b.textContent = '▶ Play on TV';
+    });
+  }
+  let npBusy = false;
+  async function nowPlaying() {
+    const sec = $('#np'); if (!sec || !PL.tv || npBusy) { if (sec && !PL.tv) sec.hidden = true; return; }
+    if (document.activeElement && document.activeElement.type === 'range') return; // the user is dragging
+    npBusy = true;
+    let st; try { st = await api('tv/' + encodeURIComponent(PL.tv)); } catch (x) { st = { error: x.message }; }
+    npBusy = false;
+    sec.hidden = false;
+    const name = (PL.tvs.find((x) => x.id === PL.tv) || {}).name || 'TV';
+    $('#npname').textContent = '📺 ' + name;
+    if (st.error) { $('#npbody').innerHTML = `<span class="warn">${esc(st.error)}</span>`; return; }
+    const on = st.state === 'PLAYING' || st.state === 'PAUSED_PLAYBACK' || st.state === 'TRANSITIONING';
+    const label = { PLAYING: '▶ Playing', PAUSED_PLAYBACK: '⏸ Paused', TRANSITIONING: '⟳ Starting', STOPPED: '⏹ Stopped', NO_MEDIA_PRESENT: 'Idle' }[st.state] || st.state;
+    $('#npbody').innerHTML = `<div class="t">${st.title ? esc(st.title) : '<span class="dim">Nothing from here</span>'} <span class="dim" style="font-size:13px">${esc(label)}</span></div>
+      ${on ? `<div class="ctl"><span class="dim">${hms(st.pos)}</span><input type="range" id="pos" min="0" max="${Math.max(1, Math.round(st.duration || 0))}" value="${Math.round(st.pos || 0)}" ${st.duration ? '' : 'disabled'}><span class="dim">${st.duration ? hms(st.duration) : '–:––'}</span></div>
+      <div class="ctl"><button data-a="back" title="Back 30 s">⏪</button><button data-a="${st.state === 'PLAYING' ? 'pause' : 'resume'}" class="primary">${st.state === 'PLAYING' ? '⏸' : '▶'}</button><button data-a="fwd" title="Forward 30 s">⏩</button><button data-a="stop" title="Stop">⏹</button>
+        ${st.volume >= 0 ? `<span class="sp"></span>🔊 <input type="range" id="vol" min="0" max="100" value="${st.volume}" style="max-width:160px">` : ''}</div>` : ''}`;
+    const act = async (action, value) => { try { await post('tv/' + encodeURIComponent(PL.tv), { action, value }); setTimeout(nowPlaying, 600); } catch (x) { toast(x.message); } };
+    $('#npbody').querySelectorAll('[data-a]').forEach((b) => b.onclick = () => {
+      const a = b.dataset.a;
+      if (a === 'back' || a === 'fwd') act('seek', Math.max(0, (st.pos || 0) + (a === 'back' ? -30 : 30))); else act(a);
+    });
+    const p = $('#pos'); if (p) p.onchange = () => { act('seek', +p.value); p.blur(); };
+    const v = $('#vol'); if (v) v.onchange = () => { act('volume', +v.value); v.blur(); };
+  }
+
   // ---------------------------------------------------------- server
   async function server() {
     await status();
     const s = S.server;
     if (!s.connected) {
-      body().innerHTML = `<section><h2>Sign in to your delos-dlna server</h2><div class="pad"><form id="f">
+      body().innerHTML = `<section><h2>Sign in to your server</h2><div class="pad"><form id="f">
           <div class="row"><input name="server" placeholder="Server address, e.g. https://seedbox.example.com:8220" value="${esc(s.url || '')}" style="flex:1;min-width:280px" required></div>
           <div class="row" style="margin-top:10px"><input name="name" placeholder="Name" required autocomplete="username"><input name="password" type="password" placeholder="Password" required autocomplete="current-password">
           <button class="primary">Sign in</button></div></form>
-          <div class="dim" style="margin-top:10px">Run <code>delos-dlna server</code> on the seedbox or NAS first. This computer then passes its files to your TVs.</div></div></section>`;
+          <div class="dim" style="margin-top:10px">A <b>delos-dlna server</b> (run <code>delos-dlna server</code> on the seedbox or NAS) or a <b>Delos</b> server — sign in with your Delos account. This computer then passes the files to your TVs.</div></div></section>`;
       $('#f').onsubmit = async (e) => { e.preventDefault(); const f = e.target;
         try { await post('login', { server: f.server.value, name: f.name.value, password: f.password.value }); toast('Signed in'); setTimeout(server, 800); } catch (x) { toast(x.message); } };
       return;
     }
-    body().innerHTML = `<section><h2>☁ ${esc(s.url)} <span class="sp"></span><button id="re">Refresh</button><button id="out" class="danger">Sign out</button></h2>
+    body().innerHTML = `<section><h2>☁ ${esc(s.url)} <span class="badge">${s.kind === 'delos' ? 'Delos' + (s.version ? ' ' + esc(s.version) : '') : 'delos-dlna server'}</span><span class="sp"></span><button id="re">Refresh</button><button id="out" class="danger">Sign out</button></h2>
         <div class="pad">Signed in as <b>${esc(s.user)}</b> · library read ${ago(s.at)}${s.error ? ` · <span class="bad">${esc(s.error)}</span>` : ''}
+        ${s.kind === 'delos' && !s.offline ? '<div class="dim">This Delos account may not save files for offline use — a Delos admin can allow it.</div>' : ''}
         <label class="t" style="margin-top:8px"><input type="checkbox" id="online"${S.settings.online ? ' checked' : ''}><span>Show the server's libraries on the TV (under <b>Online</b>)<small>The TV plays them through this computer; nothing is stored here.</small></span></label></div>
         <table><tr><th>Library</th><th>Files</th><th>On the TV</th></tr>${(s.libraries || []).map((l) => `<tr><td>${esc(l.name)} <span class="dim">${esc(l.type)}</span></td><td>${l.items}</td><td><input type="checkbox" data-lib="${esc(l.id)}"${l.shown ? ' checked' : ''}></td></tr>`).join('') || '<tr><td colspan="3" class="dim">The server has no libraries yet.</td></tr>'}</table></section>
       <section><h2>DTS / TrueHD audio</h2><div class="pad">
-        <label class="t"><input type="radio" name="at" value="server"${S.settings.convertAt === 'server' ? ' checked' : ''}><span>Convert on the server<small>Saves this computer's CPU. Needs ffmpeg on the server.</small></span></label>
+        <label class="t"><input type="radio" name="at" value="server"${S.settings.convertAt === 'server' ? ' checked' : ''}><span>Convert on the server<small>Saves this computer's CPU. Needs ffmpeg on the server${s.kind === 'delos' ? ' (Delos has it)' : ''}.</small></span></label>
         <label class="t"><input type="radio" name="at" value="here"${S.settings.convertAt === 'here' ? ' checked' : ''}><span>Convert on this computer<small>Saves the seedbox's CPU. Needs ffmpeg here ${S.ffmpeg.path ? '<span class="ok">(ready)</span>' : '<span class="warn">(missing — get it in Settings)</span>'}.</small></span></label>
         <div class="dim">Or make <a href="#copies" data-go="copies">TV copies</a> ahead of time: converted once, then they play like any file.</div></div></section>`;
     $('#re').onclick = async () => { try { await post('rescan'); toast('Library read again'); server(); } catch (x) { toast(x.message); } };
@@ -252,6 +326,7 @@
         <small>Sleep would cut the film off. On handhelds and laptops that sleep with the screen off (Modern Standby), the screen stays on too.</small></span></label></div></section>
       <section><h2>Downloads folder</h2><div class="pad"><form id="d" class="row"><input name="dir" placeholder="${esc(S.offline.dir)}" value="${esc(st.downloadDir)}" style="flex:1;min-width:260px"><button class="primary">Save</button></form>
         <div class="dim" style="margin-top:6px">Files downloaded for offline use go here. Ones already downloaded stay where they are.</div></div></section>
+      <section><h2>Updates</h2><div class="pad" id="upd"><span class="dim">…</span></div></section>
       <section><h2>ffmpeg</h2><div class="pad">${ff.path ? `<span class="ok">✓ ready</span> <span class="dim">${esc(ff.version)}<br>${esc(ff.path)}</span>` :
         ff.downloading >= 0 ? `Downloading… <div class="bar" style="margin-top:6px;max-width:320px"><i style="width:${Math.round(ff.downloading * 100)}%"></i></div>` :
         `Needed to convert audio here, to read local files and to make TV copies. ${ff.canDownload ? '<button class="primary" id="ffdl">Download ffmpeg (≈ 100 MB)</button>' : 'Install it and put it on PATH.'}`}
@@ -262,7 +337,27 @@
     $('#auto').onchange = (e) => post('settings', { autoCopy: e.target.checked }).then(() => toast('Saved'));
     $('#awake').onchange = (e) => post('settings', { awake: e.target.checked }).then(() => toast('Saved'));
     $('#d').onsubmit = async (e) => { e.preventDefault(); try { await post('settings', { downloadDir: e.target.dir.value }); toast('Saved'); } catch (x) { toast(x.message); } };
+    updates();
     const dl = $('#ffdl'); if (dl) dl.onclick = async () => { await post('ffmpeg'); toast('Downloading ffmpeg…'); const t = setInterval(async () => { await settings(); if (S.ffmpeg.downloading < 0) clearInterval(t); }, 1500); };
+  }
+
+  async function updates(check) {
+    const el = $('#upd'); if (!el) return;
+    let u; try { u = check ? await post('update/check') : await api('update'); } catch (x) { toast(x.message); u = await api('update').catch(() => null); }
+    if (!u) return;
+    el.innerHTML = `This is <b>${esc(u.current)}</b>${u.latest ? ` · newest: <a href="${esc(u.latest.url)}" target="_blank" rel="noopener">v${esc(u.latest.version)}</a>` : ''}${u.lastCheck ? ` <span class="dim">(checked ${ago(u.lastCheck)})</span>` : ''}
+      ${u.available ? `<div style="margin-top:8px"><b class="ok">A new version is ready.</b> <button class="primary" id="inst"${u.supported && !u.installing ? '' : ' disabled'}>${u.installing ? 'Installing…' : 'Install and restart'}</button></div>` : ''}
+      ${u.error ? `<div class="bad">${esc(u.error)}</div>` : ''}${u.why ? `<div class="dim">${esc(u.why)}</div>` : ''}
+      <label class="t" style="margin-top:8px"><input type="checkbox" id="au"${S.settings.autoUpdate ? ' checked' : ''}><span>Install new versions by themselves<small>Checked every 6 hours; never while a TV plays, a download runs or a TV copy is made.</small></span></label>
+      <button id="chk">Check now</button>`;
+    $('#chk').onclick = () => updates(true);
+    $('#au').onchange = (e) => post('settings', { autoUpdate: e.target.checked }).then(() => toast('Saved'));
+    const i = $('#inst'); if (i) i.onclick = async () => {
+      try { await post('update/install'); } catch (x) { toast(x.message); return; }
+      toast('Installing — the page comes back in a moment'); i.disabled = true;
+      const want = u.latest.version; let n = 0;
+      const t = setInterval(async () => { n++; try { const s = await api('status'); if (s.version.replace(/^v/, '') === want || n > 60) { clearInterval(t); location.reload(); } } catch {} }, 2000);
+    };
   }
 
   go(tab);

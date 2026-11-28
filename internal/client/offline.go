@@ -114,6 +114,9 @@ func (o *offlineStore) Add(ids []string) error {
 	if lib == nil {
 		return errNotConnected
 	}
+	if st := o.c.Settings(); st.Kind == kindDelos && st.NoOffline {
+		return errors.New("this Delos account may not save files for offline use — an admin can allow it (Users → Offline)")
+	}
 	byID := map[string]*Item{}
 	for i := range lib.Items {
 		byID[lib.Items[i].ID] = &lib.Items[i]
@@ -261,9 +264,9 @@ func (o *offlineStore) download(e *offlineEntry, stop chan struct{}) error {
 		return err
 	}
 	// the poster first (small)
-	if e.Item.Art && e.Poster == "" {
+	if art, auth := o.c.artFor(&e.Item); art != "" && e.Poster == "" {
 		p := strings.TrimSuffix(e.File, filepath.Ext(e.File)) + ".poster.jpg"
-		if o.fetchTo(o.c.artURL(e.Item.ID), p, 0, nil, stop) == nil {
+		if o.fetchTo(art, auth, p, 0, nil, stop) == nil {
 			o.mu.Lock()
 			e.Poster = p
 			o.mu.Unlock()
@@ -274,7 +277,7 @@ func (o *offlineStore) download(e *offlineEntry, stop chan struct{}) error {
 	if st, err := os.Stat(part); err == nil {
 		have = st.Size()
 	}
-	return o.fetchTo(o.c.streamURL(&e.Item), part, have, func(n int64) {
+	return o.fetchTo(o.c.streamURL(&e.Item), true, part, have, func(n int64) {
 		o.mu.Lock()
 		e.Got = n
 		o.mu.Unlock()
@@ -291,10 +294,12 @@ func (o *offlineStore) download(e *offlineEntry, stop chan struct{}) error {
 }
 
 // fetchTo downloads url into dst, resuming from have bytes.
-func (o *offlineStore) fetchTo(url, dst string, have int64, progress func(int64), stop chan struct{}, done ...func() error) error {
+func (o *offlineStore) fetchTo(url string, auth bool, dst string, have int64, progress func(int64), stop chan struct{}, done ...func() error) error {
 	req, _ := http.NewRequest("GET", url, nil)
-	for k, v := range o.c.authHeaders() {
-		req.Header.Set(k, v)
+	if auth {
+		for k, v := range o.c.authHeaders() {
+			req.Header.Set(k, v)
+		}
 	}
 	if have > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", have))

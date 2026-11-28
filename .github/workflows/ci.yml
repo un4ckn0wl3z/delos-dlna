@@ -16,13 +16,16 @@ jobs:
           go-version-file: go.mod
       - name: ffmpeg (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg rtorrent
       - name: ffmpeg (macOS)
         if: runner.os == 'macOS'
         run: brew install ffmpeg
       - name: ffmpeg (Windows)
         if: runner.os == 'Windows'
         run: choco install ffmpeg -y --no-progress
+      - name: installer syntax
+        if: runner.os != 'Windows'
+        run: bash -n deploy/install.sh
       - name: vet
         run: go vet ./...
       - name: gofmt

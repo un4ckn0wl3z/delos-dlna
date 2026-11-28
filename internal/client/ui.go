@@ -122,6 +122,7 @@ func (c *Client) routes() http.Handler {
 			AutoCopy    *bool     `json:"autoCopy"`
 			Awake       *bool     `json:"awake"`
 			DownloadDir *string   `json:"downloadDir"`
+			AutoUpdate  *bool     `json:"autoUpdate"`
 		}
 		if !decode(w, r, &b) {
 			return
@@ -163,6 +164,9 @@ func (c *Client) routes() http.Handler {
 			}
 			if b.On != nil {
 				s.Off = !*b.On
+			}
+			if b.AutoUpdate != nil {
+				s.NoAutoUpdate = !*b.AutoUpdate
 			}
 		})
 		st := c.Settings()
@@ -316,9 +320,21 @@ func (c *Client) routes() http.Handler {
 	})
 	mux.HandleFunc("GET /api/art/{id}", func(w http.ResponseWriter, r *http.Request) {
 		// the server's poster, through here (the page can't send the token itself)
-		req, _ := http.NewRequestWithContext(r.Context(), "GET", c.artURL(r.PathValue("id")), nil)
-		for k, v := range c.authHeaders() {
-			req.Header.Set(k, v)
+		it := c.itemByID(r.PathValue("id"))
+		if it == nil {
+			http.NotFound(w, r)
+			return
+		}
+		art, auth := c.artFor(it)
+		if art == "" {
+			http.NotFound(w, r)
+			return
+		}
+		req, _ := http.NewRequestWithContext(r.Context(), "GET", art, nil)
+		if auth {
+			for k, v := range c.authHeaders() {
+				req.Header.Set(k, v)
+			}
 		}
 		resp, err := httpc.Do(req)
 		if err != nil {
@@ -387,6 +403,31 @@ func (c *Client) routes() http.Handler {
 	mux.HandleFunc("DELETE /api/copies", func(w http.ResponseWriter, r *http.Request) {
 		c.copies.Delete(r.URL.Query().Get("key"))
 		writeJSON(w, 200, map[string]bool{"ok": true})
+	})
+	c.play.routes(mux)
+	mux.HandleFunc("GET /api/update", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, c.upd.Status())
+	})
+	mux.HandleFunc("POST /api/update/check", func(w http.ResponseWriter, r *http.Request) {
+		if err := c.upd.Check(); err != nil {
+			httpErr(w, 502, err.Error())
+			return
+		}
+		writeJSON(w, 200, c.upd.Status())
+	})
+	mux.HandleFunc("POST /api/update/install", func(w http.ResponseWriter, r *http.Request) {
+		if !c.upd.Status().Available {
+			httpErr(w, 400, "already up to date")
+			return
+		}
+		errc := make(chan error, 1)
+		go func() { errc <- c.upd.Install() }()
+		select {
+		case err := <-errc:
+			httpErr(w, 500, err.Error())
+		case <-time.After(300 * time.Millisecond):
+			writeJSON(w, 202, map[string]bool{"installing": true})
+		}
 	})
 	mux.HandleFunc("POST /api/ffmpeg", func(w http.ResponseWriter, r *http.Request) {
 		go func() {
@@ -460,8 +501,9 @@ func (c *Client) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{
 		"version": c.cfg.Version, "name": c.name(), "dlna": dl,
-		"server": map[string]any{"url": st.Server, "user": st.User, "connected": st.Token != "", "error": onlineErr, "at": ago(onlineAt), "libraries": libs},
-		"local":  map[string]any{"folders": folders, "scanning": scanning, "progress": progress, "last": ago(last), "items": n},
+		"server": map[string]any{"url": st.Server, "user": st.User, "connected": st.Token != "", "error": onlineErr, "at": ago(onlineAt), "libraries": libs,
+			"kind": firstNon(st.Kind, "delos-dlna"), "version": st.ServerVersion, "offline": !(st.Kind == kindDelos && st.NoOffline)},
+		"local": map[string]any{"folders": folders, "scanning": scanning, "progress": progress, "last": ago(last), "items": n},
 		"offline": func() map[string]any {
 			done, queued := 0, 0
 			for _, o := range c.offline.list() {
@@ -476,7 +518,7 @@ func (c *Client) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"convert": convert,
 		"ffmpeg":  map[string]any{"path": ffp, "version": c.ff.Version(), "downloading": ffDl, "error": ffErr, "canDownload": len(media.DownloadURLs()) > 0},
 		"settings": map[string]any{"convertAt": firstNon(st.ConvertAt, "server"), "fix": !st.NoFix, "badAudio": st.badAudio(), "autoCopy": st.AutoCopy,
-			"awake": !st.NoAwake, "online": !st.OnlineOff, "on": !st.Off, "name": st.Name, "downloadDir": st.DownloadDir},
+			"awake": !st.NoAwake, "online": !st.OnlineOff, "on": !st.Off, "name": st.Name, "downloadDir": st.DownloadDir, "autoUpdate": !st.NoAutoUpdate},
 		"logs": logs,
 	})
 }

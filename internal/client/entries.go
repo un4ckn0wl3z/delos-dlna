@@ -83,9 +83,7 @@ func (c *Client) build(useCopies bool) []dlna.Entry {
 				Track: it.Track, Overview: it.Overview, Genres: it.Genres, Size: it.Size, Added: it.Added, Duration: it.Duration,
 				Headers: headers, Convert: conv, AudioIndex: idx, AudioChannels: ch,
 			}
-			if it.Art {
-				e.Poster = c.artURL(it.ID)
-			}
+			e.Poster, _ = c.artFor(it) // the DLNA server only sends the token to the server itself
 			if conv && atServer {
 				item := *it
 				e.ServerConvert = func(start float64) string { return c.convertURL(&item, start, idx, ch) }

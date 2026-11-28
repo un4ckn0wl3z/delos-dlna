@@ -15,6 +15,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
@@ -58,7 +59,7 @@ type Entry struct {
 	// The audio track to keep when converting, and its channels.
 	AudioIndex, AudioChannels int
 
-	// Headers sent with requests to URL / an http Poster (e.g. the server's token).
+	// Headers sent with requests to URL, and to an http Poster on the same host (e.g. the server's token).
 	Headers map[string]string
 	// Origin: the original file when File is a converted TV copy (what ffmpeg reads for /r/).
 	Origin string
@@ -411,7 +412,11 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		s.serveFile(w, r, e.File, media.Mime(e.File))
 	case "a":
 		if strings.HasPrefix(e.Poster, "http") {
-			s.proxy(w, r, e.Poster, e.Headers, "")
+			var h map[string]string
+			if sameOrigin(e.Poster, e.URL) { // the server's token goes to the server only, not to a poster on the web
+				h = e.Headers
+			}
+			s.proxy(w, r, e.Poster, h, "")
 			return
 		}
 		if e.Poster == "" {
@@ -430,6 +435,13 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		s.serveFile(w, r, srt, "text/srt")
 	}
+}
+
+// sameOrigin: a and b are on the same scheme://host:port.
+func sameOrigin(a, b string) bool {
+	ua, err1 := url.Parse(a)
+	ub, err2 := url.Parse(b)
+	return err1 == nil && err2 == nil && ua.Host != "" && ua.Scheme == ub.Scheme && strings.EqualFold(ua.Host, ub.Host)
 }
 
 func writeXML(w http.ResponseWriter, x string) {

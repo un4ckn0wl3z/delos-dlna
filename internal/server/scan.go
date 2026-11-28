@@ -208,6 +208,12 @@ func (x *index) scan() error {
 				return nil
 			}
 			name := d.Name()
+			if p != root && x.srv.tor != nil && x.srv.tor.skip(p) { // a torrent still downloading
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
 			if d.IsDir() {
 				if p != root && (strings.HasPrefix(name, ".") || skipDirs[strings.ToLower(name)]) {
 					return filepath.SkipDir

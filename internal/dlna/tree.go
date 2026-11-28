@@ -55,6 +55,29 @@ func Label(e *Entry) string {
 
 func lower(s string) string { return strings.ToLower(s) }
 
+// artOf: the picture's path on this server ("" = none).
+func artOf(e *Entry) string {
+	if e.Poster == "" {
+		return ""
+	}
+	if !strings.HasPrefix(e.Poster, "http") {
+		if _, err := os.Stat(e.Poster); err != nil {
+			return ""
+		}
+	}
+	return "a/" + ID(e.Key)
+}
+
+func classOf(e *Entry) string {
+	switch e.Kind {
+	case "music":
+		return "object.item.audioItem.musicTrack"
+	case "movie":
+		return "object.item.videoItem.movie"
+	}
+	return "object.item.videoItem"
+}
+
 // tree builds the whole browse tree from the current entries.
 func (s *Server) tree() map[string]*node {
 	all := map[string]*node{}
@@ -81,26 +104,8 @@ func (s *Server) tree() map[string]*node {
 			}
 		}
 	}
-	art := func(e *Entry) string {
-		if e.Poster == "" {
-			return ""
-		}
-		if !strings.HasPrefix(e.Poster, "http") {
-			if _, err := os.Stat(e.Poster); err != nil {
-				return ""
-			}
-		}
-		return "a/" + ID(e.Key)
-	}
 	item := func(parent string, e *Entry, title string) {
-		cls := "object.item.videoItem"
-		switch e.Kind {
-		case "music":
-			cls = "object.item.audioItem.musicTrack"
-		case "movie":
-			cls = "object.item.videoItem.movie"
-		}
-		add(&node{id: parent + "/i" + ID(e.Key), parent: parent, title: title, entry: e, cls: cls, art: art(e)})
+		add(&node{id: parent + "/i" + ID(e.Key), parent: parent, title: title, entry: e, cls: classOf(e), art: artOf(e)})
 	}
 	byTitle := func(l []*Entry) {
 		sort.SliceStable(l, func(i, j int) bool { return lower(l[i].Title) < lower(l[j].Title) })
@@ -162,12 +167,12 @@ func (s *Server) tree() map[string]*node {
 				sid := f + "/" + ID(sh)
 				poster := es[0]
 				for _, e := range es {
-					if art(e) != "" {
+					if artOf(e) != "" {
 						poster = e
 						break
 					}
 				}
-				add(&node{id: sid, parent: f, title: sh, art: art(poster)})
+				add(&node{id: sid, parent: f, title: sh, art: artOf(poster)})
 				seasons := map[int]bool{}
 				for _, e := range es {
 					seasons[e.Season] = true
@@ -186,7 +191,7 @@ func (s *Server) tree() map[string]*node {
 						if se == 0 {
 							t = "Specials"
 						}
-						add(&node{id: p, parent: sid, title: t, art: art(poster)})
+						add(&node{id: p, parent: sid, title: t, art: artOf(poster)})
 					}
 					var l []*Entry
 					for _, e := range es {
@@ -246,7 +251,7 @@ func (s *Server) tree() map[string]*node {
 					es := m[k]
 					sort.SliceStable(es, byTrack(es))
 					id := under + "/" + ID(k)
-					add(&node{id: id, parent: under, title: k, cls: cls, art: art(es[0])})
+					add(&node{id: id, parent: under, title: k, cls: cls, art: artOf(es[0])})
 					for _, e := range es {
 						item(id, e, e.Title)
 					}

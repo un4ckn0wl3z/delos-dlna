@@ -29,6 +29,13 @@ type Settings struct {
 	TMDBKey        string    `json:"tmdbKey,omitempty"`
 	TMDBLang       string    `json:"tmdbLang,omitempty"`
 	MaxConversions int       `json:"maxConversions,omitempty"` // live AC3 conversions at once (default 3)
+	NoAutoUpdate   bool      `json:"noAutoUpdate,omitempty"`   // don't install new releases by themselves
+	// rtorrent: its XML-RPC address (socket path, host:port, http(s)://user:pass@host/RPC2); "" = find it
+	RTorrent    string  `json:"rtorrent,omitempty"`
+	RTorrentOff bool    `json:"rtorrentOff,omitempty"`
+	SeedRatio   float64 `json:"seedRatio,omitempty"`  // stop seeding torrents added here at this ratio (0 = no limit)
+	SeedHours   float64 `json:"seedHours,omitempty"`  // … or after this many hours of seeding
+	SeedAction  string  `json:"seedAction,omitempty"` // "stop" (default) | "remove" (from rtorrent; the files stay)
 }
 
 type User struct {
@@ -56,6 +63,44 @@ type store struct {
 	settings Settings
 	users    map[string]*User
 	tokens   map[string]*Token
+	mtimes   map[string]time.Time // of the files as last read or written (to notice `useradd` / `libadd`)
+}
+
+func (s *store) stampLocked(name string) {
+	if st, err := os.Stat(filepath.Join(s.dir, name)); err == nil {
+		s.mtimes[name] = st.ModTime()
+	}
+}
+
+func (s *store) changedLocked(name string) bool {
+	st, err := os.Stat(filepath.Join(s.dir, name))
+	return err == nil && !st.ModTime().Equal(s.mtimes[name])
+}
+
+// Reload reads users.json and settings.json again when something else changed them
+// (delos-dlna server useradd / libadd while the server runs). true = the settings changed.
+func (s *store) Reload() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.changedLocked("users.json") {
+		var us []*User
+		loadJSON(filepath.Join(s.dir, "users.json"), &us)
+		if len(us) > 0 {
+			s.users = map[string]*User{}
+			for _, u := range us {
+				s.users[strings.ToLower(u.Name)] = u
+			}
+		}
+		s.stampLocked("users.json")
+	}
+	if s.changedLocked("settings.json") {
+		var st Settings
+		loadJSON(filepath.Join(s.dir, "settings.json"), &st)
+		s.settings = st
+		s.stampLocked("settings.json")
+		return true
+	}
+	return false
 }
 
 func loadJSON(p string, v any) {
@@ -80,7 +125,7 @@ func openStore(dir string) (*store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	s := &store{dir: dir, users: map[string]*User{}, tokens: map[string]*Token{}}
+	s := &store{dir: dir, users: map[string]*User{}, tokens: map[string]*Token{}, mtimes: map[string]time.Time{}}
 	loadJSON(filepath.Join(dir, "settings.json"), &s.settings)
 	var us []*User
 	loadJSON(filepath.Join(dir, "users.json"), &us)
@@ -92,11 +137,15 @@ func openStore(dir string) (*store, error) {
 	for _, t := range ts {
 		s.tokens[t.Hash] = t
 	}
+	s.stampLocked("users.json")
+	s.stampLocked("settings.json")
 	return s, nil
 }
 
 func (s *store) saveSettingsLocked() error {
-	return saveJSON(filepath.Join(s.dir, "settings.json"), s.settings)
+	err := saveJSON(filepath.Join(s.dir, "settings.json"), s.settings)
+	s.stampLocked("settings.json")
+	return err
 }
 
 func (s *store) saveUsersLocked() error {
@@ -105,7 +154,9 @@ func (s *store) saveUsersLocked() error {
 		us = append(us, u)
 	}
 	sort.Slice(us, func(i, j int) bool { return us[i].Name < us[j].Name })
-	return saveJSON(filepath.Join(s.dir, "users.json"), us)
+	err := saveJSON(filepath.Join(s.dir, "users.json"), us)
+	s.stampLocked("users.json")
+	return err
 }
 
 func (s *store) saveTokensLocked() error {
@@ -293,6 +344,7 @@ func (s *store) DeleteUser(name string) error {
 
 // Login checks the password and makes a token for the device.
 func (s *store) Login(name, pw, device, ip string) (string, *User, error) {
+	s.Reload()
 	u := s.User(name)
 	if u == nil || !checkPassword(u.Hash, pw) {
 		time.Sleep(400 * time.Millisecond) // slow down guessing

@@ -45,6 +45,10 @@
   .picker{border:1px solid var(--line);border-radius:10px;max-height:260px;overflow:auto;margin-top:10px}
   .picker div{padding:7px 12px;cursor:pointer;border-top:1px solid var(--line)}.picker div:hover{background:#1c222c}
   .bar{height:6px;background:#252c38;border-radius:4px;overflow:hidden}.bar i{display:block;height:100%;background:var(--accent)}
+  .chips{display:flex;gap:6px;flex-wrap:wrap}
+  button.small{padding:4px 9px;font-size:12.5px}
+  textarea{background:#0f1217;border:1px solid #2f3746;color:var(--text);border-radius:8px;padding:8px 10px;font:inherit;width:100%;min-height:60px}
+  .st-downloading{color:var(--accent)}.st-seeding{color:var(--ok)}.st-paused,.st-stopped,.st-checking{color:var(--warn)}.st-finished{color:var(--dim)}
   @media(max-width:640px){th.m,td.m{display:none}}
 </style>
 </head>
@@ -66,6 +70,7 @@
     return j;
   }
   const ago = (t) => { if (!t) return 'never'; const s = Date.now() / 1000 - t; return s < 90 ? 'just now' : s < 3600 ? Math.round(s / 60) + ' min ago' : s < 86400 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' days ago'; };
+  const size = (n) => !n ? '0' : n > 1e12 ? (n / 1e12).toFixed(2) + ' TB' : n > 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n > 1e6 ? Math.round(n / 1e6) + ' MB' : Math.round(n / 1e3) + ' KB';
   const root = $('#root');
   let me = null, tab = location.hash.slice(1) || 'overview', timer = 0;
 
@@ -91,7 +96,7 @@
   function shell() {
     root.innerHTML = `<header><h1>delos-dlna <span>server</span></h1><span class="dim" id="ver"></span><span class="sp"></span>
         <span class="dim">${esc(me.name)}</span><button id="out">Sign out</button></header>
-      <main><nav class="tabs" id="tabs">${me.admin ? ['overview:📊 Overview', 'libraries:📚 Libraries', 'users:👥 Users & devices', 'settings:⚙ Settings'].map((t) => { const [k, l] = t.split(':'); return `<button data-t="${k}">${l}</button>`; }).join('') : ''}</nav><div id="body"></div></main>`;
+      <main><nav class="tabs" id="tabs">${me.admin ? ['overview:📊 Overview', 'libraries:📚 Libraries', 'torrents:🧲 Torrents', 'users:👥 Users & devices', 'settings:⚙ Settings'].map((t) => { const [k, l] = t.split(':'); return `<button data-t="${k}">${l}</button>`; }).join('') : ''}</nav><div id="body"></div></main>`;
     $('#out').onclick = async () => { await api('logout', { method: 'POST' }).catch(() => {}); showLogin(); };
     root.querySelectorAll('#tabs button').forEach((b) => b.onclick = () => go(b.dataset.t));
     go(me.admin ? tab : 'me');
@@ -100,7 +105,7 @@
     tab = t; history.replaceState(null, '', '#' + t);
     root.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === t));
     clearInterval(timer);
-    ({ overview, libraries, users, settings, me: mine })[t]?.();
+    ({ overview, libraries, torrents, users, settings, me: mine })[t]?.();
   }
   const body = () => $('#body');
 
@@ -108,7 +113,7 @@
   async function overview() {
     const draw = async () => {
       let s; try { s = await api('admin/status'); } catch { return; }
-      $('#ver').textContent = 'v' + s.version;
+      $('#ver').textContent = 'v' + String(s.version).replace(/^v/, '');
       const items = s.libraries ? s.libraries.reduce((a, l) => a + l.items, 0) : 0;
       body().innerHTML = `<div class="cards">
           <div class="card"><div class="l">Libraries</div><div class="v">${(s.libraries || []).length}</div><div class="s">${items} files</div></div>
@@ -186,6 +191,70 @@
     body().querySelectorAll('[data-t]').forEach((b) => b.onclick = async () => { await api('admin/tokens/' + b.dataset.t, { method: 'DELETE' }); users(); });
   }
 
+
+  // ---------------------------------------------------------- torrents
+  async function torrents() {
+    const st = await api('admin/status');
+    const libs = st.libraries || [];
+    const lastLib = (() => { try { return localStorage.getItem('dd-tlib') || ''; } catch { return ''; } })();
+    body().innerHTML = `<section><h2>Add a torrent</h2><div class="pad">
+        ${libs.length ? `<form id="add"><textarea name="magnet" placeholder="magnet:?xt=urn:btih:…  or a link to a .torrent file"></textarea>
+          <div class="row" style="margin-top:8px"><label class="btn">📄 .torrent file<input type="file" name="file" accept=".torrent,application/x-bittorrent" hidden></label><span class="dim" id="fname"></span><span class="sp"></span>
+          Into <select name="lib">${libs.map((l) => `<option value="${esc(l.id)}"${l.id === lastLib ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select><button class="primary">Download</button></div></form>
+          <div class="dim" style="margin-top:8px">It downloads into the library's folder and shows up on the TVs when it's finished.</div>` : 'Add a library first — torrents download into a library\'s folder.'}</div></section>
+      <div id="tl"><section><div class="empty">Asking rtorrent…</div></section></div>`;
+    const f = $('#add');
+    if (f) {
+      f.file.onchange = () => { $('#fname').textContent = f.file.files[0]?.name || ''; };
+      f.onsubmit = async (e) => {
+        e.preventDefault();
+        const b = { lib: f.lib.value, magnet: f.magnet.value.trim() };
+        try { localStorage.setItem('dd-tlib', b.lib); } catch {}
+        const file = f.file.files[0];
+        if (file) {
+          const buf = new Uint8Array(await file.arrayBuffer()); let bin = '';
+          for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+          b.file = btoa(bin);
+        }
+        if (!b.file && !b.magnet) { toast('Paste a magnet link or pick a .torrent file'); return; }
+        try { await api('admin/torrents', { method: 'POST', body: b }); toast('Added'); f.reset(); $('#fname').textContent = ''; draw(); } catch (x) { toast(x.message); }
+      };
+    }
+    const draw = async () => {
+      let d; try { d = await api('admin/torrents'); } catch { return; }
+      const el = $('#tl'); if (!el) return;
+      if (d.error) {
+        el.innerHTML = `<section><h2>rtorrent</h2><div class="pad"><span class="warn">${esc(d.error)}</span>
+          <div class="dim" style="margin-top:8px">Set its address in <a href="#settings">⚙ Settings</a>, or install rtorrent with the installer (<code>INSTALL_RTORRENT=1</code>).</div></div></section>`;
+        return;
+      }
+      const act = { downloading: ['pause', 'stop'], seeding: ['pause', 'stop'], paused: ['resume', 'stop'], stopped: ['start'], finished: ['start'], checking: [] };
+      const lbl = { pause: 'Pause', resume: 'Resume', start: 'Start', stop: 'Stop' };
+      const th = d.throttle || {};
+      el.innerHTML = `<section><h2>Torrents <span class="badge">${d.torrents.length}</span><span class="sp"></span>
+          <span class="dim" style="font-weight:400;font-size:12.5px">↓ ${size(th.down || 0)}/s · ↑ ${size(th.up || 0)}/s · rtorrent ${esc(d.rtorrent.version || '')}</span></h2>
+        ${d.torrents.length ? `<table><tr><th>Name</th><th>Progress</th><th class="m">Speed</th><th class="m">Ratio</th><th></th></tr>${d.torrents.map((t) => {
+          const pct = t.size ? Math.floor(t.done / t.size * 100) : 0;
+          return `<tr><td>${esc(t.name)}<div class="dim" style="font-size:12px">${t.lib ? '📚 ' + esc(t.lib) : esc(t.path || '')}${t.message ? ' · <span class="warn">' + esc(t.message) + '</span>' : ''}</div></td>
+            <td style="min-width:120px"><span class="st-${t.status}">${t.status}</span> <span class="dim">${pct}% of ${size(t.size)}</span><div class="bar" style="margin-top:4px"><i style="width:${pct}%"></i></div></td>
+            <td class="m dim" style="white-space:nowrap">↓ ${size(t.down)}/s<br>↑ ${size(t.up)}/s · ${t.peers} peers</td><td class="m">${t.ratio.toFixed(2)}</td>
+            <td style="text-align:right;white-space:nowrap">${(act[t.status] || []).map((a) => `<button class="small" data-h="${esc(t.hash)}" data-a="${a}" title="${a}">${lbl[a]}</button>`).join(' ')}
+              <button class="small danger" data-h="${esc(t.hash)}" data-a="remove" title="Remove from rtorrent, keep the files">Remove</button>
+              <button class="small danger" data-h="${esc(t.hash)}" data-a="remove_data" title="Remove and delete the files">Delete files</button></td></tr>`;
+        }).join('')}</table>` : '<div class="empty">rtorrent has no torrents.</div>'}</section>
+        <section><h2>Speed limits</h2><div class="pad"><form id="thr" class="row">↓ <input name="down" type="number" min="0" value="${Math.round((th.downMax || 0) / 1024)}" style="width:110px"> KB/s
+          ↑ <input name="up" type="number" min="0" value="${Math.round((th.upMax || 0) / 1024)}" style="width:110px"> KB/s <button>Save</button> <span class="dim">0 = no limit</span></form></div></section>`;
+      el.querySelectorAll('[data-a]').forEach((b) => b.onclick = async () => {
+        const a = b.dataset.a;
+        if (a === 'remove_data' && !confirm('Remove this torrent AND delete its files from the disk?')) return;
+        if (a === 'remove' && !confirm('Remove this torrent from rtorrent? The files stay.')) return;
+        try { await api('admin/torrents/' + b.dataset.h, { method: 'POST', body: { action: a } }); draw(); } catch (x) { toast(x.message); }
+      });
+      $('#thr').onsubmit = async (e) => { e.preventDefault(); try { await api('admin/torrents-throttle', { method: 'POST', body: { down: e.target.down.value * 1024, up: e.target.up.value * 1024 } }); toast('Saved'); } catch (x) { toast(x.message); } };
+    };
+    await draw(); timer = setInterval(draw, 3000);
+  }
+
   // ---------------------------------------------------------- settings
   async function settings() {
     const s = await api('admin/status');
@@ -195,11 +264,48 @@
         <div class="dim" style="margin-top:8px">A free key from <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">themoviedb.org</a>. Without one, titles come from the file names and posters from poster.jpg / folder.jpg next to the files.</div></div></section>
       <section><h2>Conversions</h2><div class="pad"><form id="c" class="row">Live AC3 conversions at once <input name="max" type="number" min="1" max="20" value="${s.maxConversions}" style="width:80px"><button class="primary">Save</button></form>
         <div class="dim" style="margin-top:8px">Used by clients set to "convert on the server". Each one copies the video and only re-encodes the audio, so it's light — but the disk is read once per stream.</div></div></section>
+      <section><h2>rtorrent</h2><div class="pad" id="rtset"><span class="dim">…</span></div></section>
+      <section><h2>Updates</h2><div class="pad" id="upd"><span class="dim">…</span></div></section>
       ${mineHTML()}`;
     $('#t').onsubmit = async (e) => { e.preventDefault(); const f = e.target; const b = { tmdbLang: f.lang.value }; if (f.key.value) b.tmdbKey = f.key.value;
       try { await api('admin/settings', { method: 'POST', body: b }); toast('Saved — fetching titles again'); settings(); } catch (x) { toast(x.message); } };
     $('#c').onsubmit = async (e) => { e.preventDefault(); try { await api('admin/settings', { method: 'POST', body: { maxConversions: +e.target.max.value } }); toast('Saved (applies after a restart)'); } catch (x) { toast(x.message); } };
     bindMine();
+    rtSettings(); updates(s);
+  }
+  async function rtSettings() {
+    const d = await api('admin/torrents').catch(() => null);
+    const el = $('#rtset'); if (!el || !d) return;
+    const r = d.rtorrent, sd = d.seed;
+    el.innerHTML = `<label class="row"><input type="checkbox" id="rton"${r.off ? '' : ' checked'}> Download torrents with rtorrent</label>
+      <div style="margin-top:8px">${d.error ? `<span class="warn">${esc(d.error)}</span>` : `<span class="ok">✓ connected</span> <span class="dim">rtorrent ${esc(r.version || '')} at ${esc(r.address || r.found)}</span>`}</div>
+      <form id="rta" class="row" style="margin-top:10px"><input name="a" placeholder="found by itself — or: ~/rtorrent/rpc.socket, 127.0.0.1:5000, https://user:pass@host/RPC2" value="${esc(r.address)}" style="flex:1;min-width:280px"><button class="primary">Save</button></form>
+      <form id="seed" class="row" style="margin-top:14px">Stop seeding torrents added here at ratio <input name="ratio" type="number" step="0.1" min="0" value="${sd.ratio || 0}" style="width:80px">
+        or after <input name="hours" type="number" step="1" min="0" value="${sd.hours || 0}" style="width:80px"> hours, then
+        <select name="action"><option value="stop"${sd.action === 'stop' ? ' selected' : ''}>stop them</option><option value="remove"${sd.action === 'remove' ? ' selected' : ''}>remove them (files stay)</option></select><button>Save</button></form>
+      <div class="dim" style="margin-top:6px">0 = no limit.</div>`;
+    $('#rton').onchange = async (e) => { await api('admin/settings', { method: 'POST', body: { rtorrentOn: e.target.checked } }); toast('Saved'); setTimeout(rtSettings, 1500); };
+    $('#rta').onsubmit = async (e) => { e.preventDefault(); await api('admin/settings', { method: 'POST', body: { rtorrent: e.target.a.value } }); toast('Saved — connecting'); setTimeout(rtSettings, 2500); };
+    $('#seed').onsubmit = async (e) => { e.preventDefault(); const f = e.target;
+      await api('admin/settings', { method: 'POST', body: { seedRatio: +f.ratio.value, seedHours: +f.hours.value, seedAction: f.action.value } }); toast('Saved'); };
+  }
+  async function updates(s, check) {
+    const el = $('#upd'); if (!el) return;
+    let u = s.update;
+    if (check) { try { u = await api('admin/update/check', { method: 'POST' }); } catch (x) { toast(x.message); u = await api('admin/update'); } }
+    el.innerHTML = `This is <b>${esc(u.current)}</b>${u.latest ? ` · newest: <a href="${esc(u.latest.url)}" target="_blank" rel="noopener">v${esc(u.latest.version)}</a>` : ''}${u.lastCheck ? ` <span class="dim">(checked ${ago(u.lastCheck)})</span>` : ''}
+      ${u.available ? `<div style="margin-top:8px"><b class="ok">A new version is ready.</b> <button class="primary" id="inst"${u.supported && !u.installing ? '' : ' disabled'}>Install and restart</button></div>` : ''}
+      ${u.error ? `<div class="bad">${esc(u.error)}</div>` : ''}${u.why ? `<div class="dim">${esc(u.why)}</div>` : ''}
+      <label class="row" style="margin-top:8px"><input type="checkbox" id="au"${u.auto ? ' checked' : ''}> Install new versions by themselves <span class="dim">(checked every 6 hours, never while something plays)</span></label>
+      <div style="margin-top:8px"><button id="chk">Check now</button></div>`;
+    $('#chk').onclick = async () => updates(await api('admin/status'), true);
+    $('#au').onchange = async (e) => { await api('admin/settings', { method: 'POST', body: { autoUpdate: e.target.checked } }); toast('Saved'); };
+    const i = $('#inst'); if (i) i.onclick = async () => {
+      try { await api('admin/update/install', { method: 'POST' }); } catch (x) { toast(x.message); return; }
+      toast('Installing — the page comes back in a moment'); i.disabled = true;
+      const want = u.latest.version; let n = 0;
+      const t = setInterval(async () => { n++; try { const st = await api('admin/status', { quiet: true }); if (String(st.version).replace(/^v/, '') === want || n > 60) { clearInterval(t); location.reload(); } } catch {} }, 2000);
+    };
   }
   const mineHTML = () => `<section><h2>My password</h2><div class="pad"><form id="pw" class="row"><input name="old" type="password" placeholder="Current password" autocomplete="current-password">
       <input name="new" type="password" placeholder="New password" autocomplete="new-password"><button class="primary">Change</button></form></div></section>`;

@@ -28,6 +28,7 @@ func usage() {
 Usage:
   delos-dlna server [-addr :8220] [-data DIR]         run the media server (seedbox / NAS)
   delos-dlna server useradd NAME PASSWORD [-admin]    add a user without the web page
+  delos-dlna server libadd NAME FOLDER [-type auto]   add a library (auto | movies | tv | music)
   delos-dlna client [-ui 127.0.0.1:8210] [-data DIR]  run the DLNA server for your TVs (home computer)
   delos-dlna version
 
@@ -64,9 +65,10 @@ func main() {
 		fs := flag.NewFlagSet("server", flag.ExitOnError)
 		addr := fs.String("addr", envOr("DELOS_ADDR", ":8220"), "address to listen on")
 		data := fs.String("data", defaultDir("server"), "where settings, users and the index are kept")
-		if len(args) > 0 && args[0] == "useradd" {
-			ua := flag.NewFlagSet("useradd", flag.ExitOnError)
+		if len(args) > 0 && (args[0] == "useradd" || args[0] == "libadd") {
+			ua := flag.NewFlagSet(args[0], flag.ExitOnError)
 			admin := ua.Bool("admin", false, "make the user an admin")
+			typ := ua.String("type", "auto", "library type: auto | movies | tv | music")
 			d2 := ua.String("data", *data, "data folder")
 			rest := args[1:]
 			var pos []string
@@ -83,8 +85,10 @@ func main() {
 				os.Exit(2)
 			}
 			s, err := server.New(server.Config{DataDir: *d2, Version: version})
-			if err == nil {
+			if err == nil && args[0] == "useradd" {
 				err = s.AddUser(pos[0], pos[1], *admin)
+			} else if err == nil {
+				_, err = s.AddLibrary(pos[0], pos[1], *typ)
 			}
 			if err != nil {
 				log.Fatal(err)

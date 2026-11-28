@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/un4ckn0wl3z/delos-dlna/internal/media"
+	"github.com/un4ckn0wl3z/delos-dlna/internal/update"
 )
 
 //go:embed web/index.html
@@ -46,6 +47,8 @@ type Server struct {
 
 	mu      sync.Mutex
 	streams map[int64]*activeStream
+	upd     *update.Updater
+	tor     *torrents
 	nextID  int64
 	convSem chan struct{}
 }
@@ -77,6 +80,10 @@ func New(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{cfg: cfg, dataDir: cfg.DataDir, store: st, streams: map[int64]*activeStream{}}
+	s.tor = newTorrents(s)
+	s.upd = &update.Updater{Version: cfg.Version, Logf: s.logf,
+		Auto: func() bool { return !s.store.Settings().NoAutoUpdate },
+		Busy: func() bool { s.mu.Lock(); defer s.mu.Unlock(); return len(s.streams) > 0 }}
 	s.ff = media.NewFFmpeg(filepath.Join(cfg.DataDir, "ffmpeg"))
 	s.idx = newIndex(s)
 	max := st.Settings().MaxConversions
@@ -88,6 +95,53 @@ func New(cfg Config) (*Server, error) {
 }
 
 // AddUser for the command line ("delos-dlna server useradd").
+// AddLibrary adds a folder of the server as a library (auto | movies | tv | music).
+func (s *Server) AddLibrary(name, path, typ string) (Library, error) {
+	b := Library{Name: strings.TrimSpace(name), Path: strings.TrimSpace(path), Type: typ}
+	if b.Name == "" || b.Path == "" {
+		return b, errors.New("a library needs a name and a folder")
+	}
+	if st, err := os.Stat(b.Path); err != nil || !st.IsDir() {
+		return b, errors.New("that folder doesn't exist on the server (or can't be read)")
+	}
+	b.Path, _ = filepath.Abs(b.Path)
+	switch b.Type {
+	case "auto", "movies", "tv", "music":
+	default:
+		b.Type = "auto"
+	}
+	dup := false
+	err := s.store.UpdateSettings(func(st *Settings) {
+		for _, l := range st.Libraries {
+			dup = dup || l.Path == b.Path
+		}
+		if dup {
+			return
+		}
+		base := strings.Trim(reLibID.ReplaceAllString(strings.ToLower(b.Name), "-"), "-")
+		if base == "" {
+			base = "lib"
+		}
+		id := base
+		for n := 2; ; n++ {
+			taken := false
+			for _, l := range st.Libraries {
+				taken = taken || l.ID == id
+			}
+			if !taken {
+				break
+			}
+			id = base + "-" + strconv.Itoa(n)
+		}
+		b.ID = id
+		st.Libraries = append(st.Libraries, b)
+	})
+	if err == nil && dup {
+		err = errors.New("that folder is already a library")
+	}
+	return b, err
+}
+
 func (s *Server) AddUser(name, pw string, admin bool) error { return s.store.AddUser(name, pw, admin) }
 
 func (s *Server) Run(ctx context.Context) error {
@@ -104,20 +158,28 @@ func (s *Server) Run(ctx context.Context) error {
 	go func() {
 		t := time.NewTicker(30 * time.Minute)
 		defer t.Stop()
+		reload := time.NewTicker(5 * time.Second)
+		defer reload.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-t.C:
 				s.idx.Scan()
+			case <-reload.C:
+				if s.store.Reload() { // a library added with `libadd`
+					s.idx.Scan()
+				}
 			}
 		}
 	}()
 	srv := &http.Server{Addr: s.cfg.Addr, Handler: s.routes(), ReadHeaderTimeout: 20 * time.Second}
-	ln, err := net.Listen("tcp", s.cfg.Addr)
+	ln, err := update.Listen("tcp", s.cfg.Addr)
 	if err != nil {
 		return err
 	}
+	go s.upd.Loop(ctx)
+	go s.tor.loop(ctx.Done())
 	s.logf("delos-dlna server %s on %s (data in %s)", s.cfg.Version, ln.Addr(), s.dataDir)
 	go func() {
 		<-ctx.Done()
@@ -367,46 +429,13 @@ func (s *Server) routes() http.Handler {
 		if !decode(w, r, &b) {
 			return
 		}
-		b.Name, b.Path = strings.TrimSpace(b.Name), strings.TrimSpace(b.Path)
-		if b.Name == "" || b.Path == "" {
-			httpErr(w, 400, "a library needs a name and a folder")
-			return
-		}
-		if st, err := os.Stat(b.Path); err != nil || !st.IsDir() {
-			httpErr(w, 400, "that folder doesn't exist on the server (or can't be read)")
-			return
-		}
-		b.Path, _ = filepath.Abs(b.Path)
-		switch b.Type {
-		case "auto", "movies", "tv", "music":
-		default:
-			b.Type = "auto"
-		}
-		err := s.store.UpdateSettings(func(st *Settings) {
-			base := strings.Trim(reLibID.ReplaceAllString(strings.ToLower(b.Name), "-"), "-")
-			if base == "" {
-				base = "lib"
-			}
-			id := base
-			for n := 2; ; n++ {
-				taken := false
-				for _, l := range st.Libraries {
-					taken = taken || l.ID == id
-				}
-				if !taken {
-					break
-				}
-				id = base + "-" + strconv.Itoa(n)
-			}
-			b.ID = id
-			st.Libraries = append(st.Libraries, b)
-		})
+		l, err := s.AddLibrary(b.Name, b.Path, b.Type)
 		if err != nil {
-			httpErr(w, 500, err.Error())
+			httpErr(w, 400, err.Error())
 			return
 		}
 		s.idx.Scan()
-		writeJSON(w, 200, b)
+		writeJSON(w, 200, l)
 	}))
 	mux.HandleFunc("POST /api/admin/libraries/{id}", s.admin(func(w http.ResponseWriter, r *http.Request) {
 		var b struct {
@@ -467,9 +496,15 @@ func (s *Server) routes() http.Handler {
 	}))
 	mux.HandleFunc("POST /api/admin/settings", s.admin(func(w http.ResponseWriter, r *http.Request) {
 		var b struct {
-			TMDBKey        *string `json:"tmdbKey"`
-			TMDBLang       *string `json:"tmdbLang"`
-			MaxConversions *int    `json:"maxConversions"`
+			TMDBKey        *string  `json:"tmdbKey"`
+			TMDBLang       *string  `json:"tmdbLang"`
+			MaxConversions *int     `json:"maxConversions"`
+			AutoUpdate     *bool    `json:"autoUpdate"`
+			RTorrent       *string  `json:"rtorrent"`
+			RTorrentOn     *bool    `json:"rtorrentOn"`
+			SeedRatio      *float64 `json:"seedRatio"`
+			SeedHours      *float64 `json:"seedHours"`
+			SeedAction     *string  `json:"seedAction"`
 		}
 		if !decode(w, r, &b) {
 			return
@@ -485,7 +520,28 @@ func (s *Server) routes() http.Handler {
 			if b.MaxConversions != nil && *b.MaxConversions >= 1 && *b.MaxConversions <= 20 {
 				st.MaxConversions = *b.MaxConversions
 			}
+			if b.AutoUpdate != nil {
+				st.NoAutoUpdate = !*b.AutoUpdate
+			}
+			if b.RTorrent != nil {
+				st.RTorrent = strings.TrimSpace(*b.RTorrent)
+			}
+			if b.RTorrentOn != nil {
+				st.RTorrentOff = !*b.RTorrentOn
+			}
+			if b.SeedRatio != nil && *b.SeedRatio >= 0 {
+				st.SeedRatio = *b.SeedRatio
+			}
+			if b.SeedHours != nil && *b.SeedHours >= 0 {
+				st.SeedHours = *b.SeedHours
+			}
+			if b.SeedAction != nil && (*b.SeedAction == "stop" || *b.SeedAction == "remove") {
+				st.SeedAction = *b.SeedAction
+			}
 		})
+		if b.RTorrent != nil || b.RTorrentOn != nil {
+			s.tor.reset()
+		}
 		if rescan {
 			s.idx.mu.Lock()
 			s.idx.meta = map[string]*Meta{} // new key or language: fetch titles again
@@ -493,6 +549,20 @@ func (s *Server) routes() http.Handler {
 			s.idx.Scan()
 		}
 		s.handleStatus(w, r)
+	}))
+	s.torrentRoutes(mux)
+	mux.HandleFunc("GET /api/admin/update", s.admin(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, s.upd.Status())
+	}))
+	mux.HandleFunc("POST /api/admin/update/check", s.admin(func(w http.ResponseWriter, r *http.Request) {
+		if err := s.upd.Check(); err != nil {
+			httpErr(w, 502, err.Error())
+			return
+		}
+		writeJSON(w, 200, s.upd.Status())
+	}))
+	mux.HandleFunc("POST /api/admin/update/install", s.admin(func(w http.ResponseWriter, r *http.Request) {
+		installUpdate(w, s.upd)
 	}))
 	mux.HandleFunc("POST /api/admin/ffmpeg", s.admin(func(w http.ResponseWriter, r *http.Request) {
 		go func() {
@@ -569,6 +639,22 @@ func (s *Server) routes() http.Handler {
 	return mux
 }
 
+// installUpdate starts the install; the page then waits for the new version to answer.
+func installUpdate(w http.ResponseWriter, u *update.Updater) {
+	if !u.Status().Available {
+		httpErr(w, 400, "already up to date")
+		return
+	}
+	errc := make(chan error, 1)
+	go func() { errc <- u.Install() }()
+	select {
+	case err := <-errc:
+		httpErr(w, 500, err.Error())
+	case <-time.After(300 * time.Millisecond):
+		writeJSON(w, 202, map[string]bool{"installing": true})
+	}
+}
+
 func (s *Server) login(w http.ResponseWriter, r *http.Request, name, pw, device string, web bool) {
 	tok, u, err := s.store.Login(strings.TrimSpace(name), pw, device, clientIP(r))
 	if err != nil {
@@ -604,7 +690,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{
 		"version": s.cfg.Version, "libraries": libs, "scanning": scanning, "progress": progress, "lastScan": last.Unix(), "scanError": lastErr,
-		"tmdbKey": st.TMDBKey != "", "tmdbLang": st.TMDBLang, "maxConversions": maxc,
+		"tmdbKey": st.TMDBKey != "", "tmdbLang": st.TMDBLang, "maxConversions": maxc, "update": s.upd.Status(),
 		"ffmpeg":  map[string]any{"path": ffp, "version": s.ff.Version(), "downloading": ffDl, "error": ffErr, "canDownload": len(media.DownloadURLs()) > 0},
 		"streams": streams,
 	})

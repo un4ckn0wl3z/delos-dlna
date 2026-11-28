@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,6 +21,7 @@ import (
 
 	"github.com/un4ckn0wl3z/delos-dlna/internal/dlna"
 	"github.com/un4ckn0wl3z/delos-dlna/internal/media"
+	"github.com/un4ckn0wl3z/delos-dlna/internal/update"
 )
 
 type Config struct {
@@ -41,6 +41,12 @@ type Settings struct {
 	Server string `json:"server,omitempty"` // e.g. https://seedbox.example:8220
 	Token  string `json:"token,omitempty"`
 	User   string `json:"user,omitempty"`
+	// Kind: "" = a delos-dlna server, "delos" = a Delos server
+	Kind          string `json:"kind,omitempty"`
+	Pass          string `json:"pass,omitempty"`    // Delos only: to sign in again before the token (30 days) runs out
+	Expires       int64  `json:"expires,omitempty"` // Delos token expiry (unix)
+	NoOffline     bool   `json:"noOffline,omitempty"`
+	ServerVersion string `json:"serverVersion,omitempty"`
 
 	Name string `json:"name,omitempty"` // shown on the TV
 	UUID string `json:"uuid"`
@@ -58,6 +64,8 @@ type Settings struct {
 	DownloadDir string   `json:"downloadDir,omitempty"`
 	AutoCopy    bool     `json:"autoCopy,omitempty"` // make TV copies of new local files by itself
 	NoAwake     bool     `json:"noAwake,omitempty"`  // let the computer sleep even while a TV watches
+
+	NoAutoUpdate bool `json:"noAutoUpdate,omitempty"` // don't install new releases by themselves
 }
 
 func (s *Settings) badAudio() []string {
@@ -80,6 +88,9 @@ type Client struct {
 	local     *localIndex
 	offline   *offlineStore
 	copies    *copyStore
+	probes    *probeStore
+	play      *playTo
+	upd       *update.Updater
 	awake     *keepAwake
 	logs      []string
 }
@@ -117,6 +128,16 @@ func New(cfg Config) (*Client, error) {
 	c.local = newLocalIndex(c)
 	c.offline = newOfflineStore(c)
 	c.copies = newCopyStore(c)
+	c.probes = newProbeStore(c)
+	c.play = newPlayTo(c)
+	c.upd = &update.Updater{Version: cfg.Version, Logf: c.logf, Before: c.save,
+		Auto: func() bool { return !c.Settings().NoAutoUpdate },
+		Busy: func() bool {
+			c.mu.Lock()
+			d := c.dlna
+			c.mu.Unlock()
+			return (d != nil && (d.Watching() || d.Converting() > 0)) || c.copies.busy() || c.offline.busy()
+		}}
 	c.awake = &keepAwake{}
 	var lib library
 	if b, err := os.ReadFile(c.path("online.json")); err == nil && json.Unmarshal(b, &lib) == nil {
@@ -175,7 +196,7 @@ func (c *Client) downloadDir() string {
 
 func (c *Client) Run(ctx context.Context) error {
 	// the settings page: this computer only, unless a password is set for other devices
-	ln, err := net.Listen("tcp", c.cfg.UI)
+	ln, err := update.Listen("tcp", c.cfg.UI)
 	if err != nil {
 		return fmt.Errorf("settings page on %s: %w", c.cfg.UI, err)
 	}
@@ -187,9 +208,10 @@ func (c *Client) Run(ctx context.Context) error {
 	if p, _ := c.ff.Paths(); p == "" {
 		c.logf("ffmpeg not found: download it on the settings page to convert audio here and read local files")
 	}
-	if c.cfg.OpenBrowser {
+	if c.cfg.OpenBrowser && !update.Restarted() {
 		openBrowser(url)
 	}
+	go c.upd.Loop(ctx)
 	if !c.Settings().Off {
 		if err := c.startDLNA(); err != nil {
 			c.logf("DLNA: %v", err)

@@ -41,6 +41,11 @@ type Item struct {
 	Video        string         `json:"video,omitempty"`
 	Audio        []media.Stream `json:"audio,omitempty"`
 	Art          bool           `json:"art,omitempty"`
+
+	// a Delos server's file (see delos.go)
+	Src    string `json:"src,omitempty"`    // its path on the server
+	Poster string `json:"poster,omitempty"` // poster on the web (TMDB)
+	Cover  string `json:"cover,omitempty"`  // music cover key
 }
 
 type Library struct {
@@ -81,6 +86,18 @@ func (c *Client) authHeaders() map[string]string {
 }
 
 func (c *Client) get(p string, out any) error {
+	err := c.get1(p, out)
+	if errors.Is(err, errSignedOut) && c.Settings().Kind == kindDelos {
+		if c.delosRenew() == nil {
+			return c.get1(p, out)
+		}
+	}
+	return err
+}
+
+var errSignedOut = errors.New("the server signed this computer out — sign in again")
+
+func (c *Client) get1(p string, out any) error {
 	s := c.Settings()
 	if s.Server == "" || s.Token == "" {
 		return errNotConnected
@@ -95,7 +112,7 @@ func (c *Client) get(p string, out any) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == 401 {
-		return errors.New("the server signed this computer out — sign in again")
+		return errSignedOut
 	}
 	if resp.StatusCode != 200 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 500))
@@ -106,11 +123,27 @@ func (c *Client) get(p string, out any) error {
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
-// Login signs this computer in on the server.
+// Login signs this computer in on the server: a delos-dlna server, or Delos itself.
 func (c *Client) Login(server, name, password string) error {
 	srv, err := normalizeServer(server)
 	if err != nil {
 		return err
+	}
+	if serverKind(srv) != "delos-dlna" {
+		tok, exp, isDelos, err := delosLogin(srv, name, password)
+		if err != nil {
+			return err
+		}
+		if !isDelos {
+			return errors.New("no delos-dlna or Delos server answers at that address")
+		}
+		c.update(func(s *Settings) {
+			s.Server, s.Token, s.User, s.Kind, s.Pass, s.Expires = srv, tok, name, kindDelos, password, exp
+			s.NoOffline, s.ServerVersion = false, ""
+		})
+		c.logf("signed in to the Delos server %s as %s", srv, name)
+		c.signedIn()
+		return nil
 	}
 	h, _ := os.Hostname()
 	body, _ := json.Marshal(map[string]string{"name": name, "password": password, "device": "delos-dlna client (" + h + ")"})
@@ -125,13 +158,26 @@ func (c *Client) Login(server, name, password string) error {
 	json.NewDecoder(resp.Body).Decode(&out)
 	if resp.StatusCode != 200 || out.Token == "" {
 		if out.Error == "" {
-			out.Error = resp.Status + " — is this a delos-dlna server?"
+			out.Error = resp.Status
 		}
 		return errors.New(out.Error)
 	}
-	c.update(func(s *Settings) { s.Server, s.Token, s.User = srv, out.Token, out.Name })
-	go c.refreshOnline()
+	c.update(func(s *Settings) {
+		s.Server, s.Token, s.User = srv, out.Token, out.Name
+		s.Kind, s.Pass, s.Expires, s.NoOffline, s.ServerVersion = "", "", 0, false, ""
+	})
+	c.signedIn()
 	return nil
+}
+
+// signedIn: a new server (or account) — forget the old library and read the new one.
+func (c *Client) signedIn() {
+	c.mu.Lock()
+	c.online, c.onlineErr = nil, ""
+	c.mu.Unlock()
+	os.Remove(c.path("online.json"))
+	c.touch()
+	go c.refreshOnline()
 }
 
 func (c *Client) Logout() {
@@ -143,7 +189,7 @@ func (c *Client) Logout() {
 			resp.Body.Close()
 		}
 	}
-	c.update(func(s *Settings) { s.Token, s.User = "", "" })
+	c.update(func(s *Settings) { s.Token, s.User, s.Pass, s.Expires = "", "", "", 0 })
 	c.mu.Lock()
 	c.online = nil
 	c.mu.Unlock()
@@ -154,7 +200,19 @@ func (c *Client) Logout() {
 // refreshOnline reads the server's library (every 15 minutes, and on demand).
 func (c *Client) refreshOnline() error {
 	var lib library
-	err := c.get("library", &lib)
+	var err error
+	if st := c.Settings(); st.Kind == kindDelos && st.Token != "" {
+		if st.Expires != 0 && time.Until(time.Unix(st.Expires, 0)) < 7*24*time.Hour {
+			c.delosRenew() // well before the 30 days run out
+		}
+		c.delosMe()
+		var l *library
+		if l, err = c.delosLibrary(); err == nil {
+			lib = *l
+		}
+	} else {
+		err = c.get("library", &lib)
+	}
 	c.mu.Lock()
 	c.onlineAt = time.Now()
 	if err != nil {
@@ -169,6 +227,9 @@ func (c *Client) refreshOnline() error {
 			os.WriteFile(c.path("online.json"), b, 0o600)
 		}
 		c.touch()
+		if c.Settings().Kind == kindDelos {
+			go c.probes.run()
+		}
 	} else if !errors.Is(err, errNotConnected) {
 		c.logf("server: %v", err)
 	}
@@ -181,12 +242,19 @@ func (c *Client) onlineLib() (*library, string) {
 	return c.online, c.onlineErr
 }
 
-// streamURL / convertURL / artURL: where the server's file can be read.
+// streamURL / convertURL / artFor: where the server's file can be read.
 func (c *Client) streamURL(it *Item) string {
+	if it.Src != "" { // Delos
+		return c.apiURL("raw?" + url.Values{"path": {it.Src}}.Encode())
+	}
 	return c.apiURL("stream/" + it.ID + "." + it.Ext)
 }
 
 func (c *Client) convertURL(it *Item, start float64, idx, ch int) string {
+	if it.Src != "" { // Delos: video copied, audio → AC3, Matroska, from start
+		return c.apiURL("stream?" + url.Values{"path": {it.Src}, "audio": {strconv.Itoa(idx)}, "start": {strconv.FormatFloat(start, 'f', 3, 64)},
+			"v": {"copy"}, "fmt": {"mkv"}, "acodec": {"ac3"}}.Encode())
+	}
 	q := url.Values{}
 	if start > 0 {
 		q.Set("ss", strconv.FormatFloat(start, 'f', 3, 64))
@@ -196,4 +264,30 @@ func (c *Client) convertURL(it *Item, start float64, idx, ch int) string {
 	return c.apiURL("convert/" + it.ID + ".mkv?" + q.Encode())
 }
 
-func (c *Client) artURL(id string) string { return c.apiURL("art/" + id) }
+// artFor: the item's picture, and whether the request needs the server's token
+// (a poster on the web must not get it).
+func (c *Client) artFor(it *Item) (string, bool) {
+	switch {
+	case it.Poster != "":
+		return it.Poster, false
+	case it.Cover != "":
+		return c.apiURL("cover/" + url.PathEscape(it.Cover)), true
+	case it.Art:
+		return c.apiURL("art/" + it.ID), true
+	}
+	return "", false
+}
+
+// itemByID: a file of the server's library.
+func (c *Client) itemByID(id string) *Item {
+	lib, _ := c.onlineLib()
+	if lib == nil {
+		return nil
+	}
+	for i := range lib.Items {
+		if lib.Items[i].ID == id {
+			return &lib.Items[i]
+		}
+	}
+	return nil
+}
